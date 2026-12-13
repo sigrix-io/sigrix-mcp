@@ -35,7 +35,7 @@ dependencies = [
     # with a universal2 wheel. The marker holds Intel Macs there and changes
     # nothing anywhere else. Drop it when cryptography ships an x86_64 macOS
     # wheel again. sigrix-io/sigrix-mcp#23; tests/test_install_markers.py.
-    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography<52; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]
