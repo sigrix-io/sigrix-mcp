@@ -102,6 +102,16 @@ It does not publish anything. A submitted listing is `pending_review` until a mo
 
 It uploads no file but a SKILL.md. A paid MCP server is one Sigrix delivers, so its package goes up from the listing's web form (or your CI), and each document an assistant asks its buyer for needs a sample, uploaded in its web wizard; `check_draft` says when either is what is left.
 
+## Troubleshooting
+
+**`uvx sigrix-mcp` fails to build `cryptography` on an Intel Mac.** The error reads `Failed to build cryptography`, followed by a Rust or maturin traceback, and an MCP client reports that the server exited before the initialize handshake. `cryptography` 49 and later publish macOS wheels for Apple Silicon only, so on an Intel Mac, or an Intel Python under Rosetta, uv tries to compile it. From 0.3.1 this package keeps Intel Macs on the last release with a wheel, and the newest `uvx sigrix-mcp` installs with no setting. A copy uv cached from 0.3.0 or earlier still fails, so either run `uvx sigrix-mcp@latest` once or add this line to `~/.config/uv/uv.toml`:
+
+```toml
+no-build-package = ["cryptography"]
+```
+
+uv then never compiles `cryptography` and picks a release with a wheel for your Mac.
+
 ## Where it fits
 
 sigrix-mcp is one of the open-source projects [Sigrix](https://sigrix.io) publishes, and a seller's way in: a draft goes from your editor through the seller API into the review queue. Every project Sigrix publishes, and a map of how they connect: [sigrix.io/open-source](https://sigrix.io/open-source).

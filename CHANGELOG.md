@@ -6,6 +6,28 @@ described in `VERSIONING.md`.
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-13
+
+A PATCH release under `VERSIONING.md`: one dependency marker and a README
+section. No tool, argument or request body changes.
+
+### Fixed
+
+- **`uvx sigrix-mcp` installs on an Intel Mac** (#23). It stopped trying to
+  build `cryptography` from source, which needs a Rust toolchain. The package
+  comes in through `mcp` → `pyjwt[crypto]` → `cryptography`, and
+  `cryptography` 49.0.0 and every release since publish macOS wheels for Apple
+  Silicon only. A new dependency,
+  `cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'`,
+  holds Intel Macs, and an Intel Python under Rosetta, on 48.0.1, the last
+  release with a `universal2` wheel. Apple Silicon, Linux and Windows resolve
+  as before.
+
+### Added
+
+- A **Troubleshooting** section in the README: the error an Intel Mac printed
+  on 0.3.0 and earlier, and the one-line uv setting that fixes an older copy.
+
 ## [0.3.0] — 2026-10-25
 
 A MINOR release under `VERSIONING.md`: two new accepted values of every tool's

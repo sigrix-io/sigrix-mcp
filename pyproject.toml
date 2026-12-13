@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sigrix-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "Publish prompt, persona, skill, MCP server and assistant listings to Sigrix from the AI client you already write in — a thin MCP server over the seller API."
 readme = "README.md"
 license = "Apache-2.0"
@@ -27,6 +27,15 @@ classifiers = [
 dependencies = [
     "mcp>=2.0,<3",
     "httpx>=0.27",
+    # Not a dependency of ours: mcp -> pyjwt[crypto] -> cryptography, which
+    # nothing in that chain caps. cryptography 49.0.0 and every release since
+    # ship macOS wheels for Apple Silicon only, so on an Intel Mac (or an Intel
+    # Python under Rosetta) the resolver picks a release it can only build from
+    # source, with Rust, and `uvx sigrix-mcp` stops. 48.0.1 is the last release
+    # with a universal2 wheel. The marker holds Intel Macs there and changes
+    # nothing anywhere else. Drop it when cryptography ships an x86_64 macOS
+    # wheel again. sigrix-io/sigrix-mcp#23; tests/test_install_markers.py.
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]
