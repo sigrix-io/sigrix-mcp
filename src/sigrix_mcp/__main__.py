@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import sys
 
-from .client import TOKEN_MISSING, SigrixClient, SigrixStoreClient
+from .client import SigrixClient, SigrixStoreClient
 from .server import configure, server
 
 #: Shown only when stdin is a terminal. A client never sees it: it launches the
@@ -27,17 +27,17 @@ STARTUP_HINT = (
     "Add it to your client's configuration instead: https://github.com/sigrix-io/sigrix-mcp#configure-your-client"
 )
 
-#: Shown whenever there is no token, to a terminal and a client alike: a client
+#: Shown, with the reason after it, whenever there is no usable token, to a terminal and a client alike: a client
 #: that keeps its servers' stderr is where a seller who mistyped the variable
 #: looks.
-NO_TOKEN_NOTICE = f"sigrix-mcp: serving without a seller token, so only the public tools work. {TOKEN_MISSING}"
+PUBLIC_ONLY_NOTICE = "sigrix-mcp: serving without a seller token, so only the public tools work."
 
 
 def main() -> None:
     seller = SigrixClient.from_env()
     configure(seller, SigrixStoreClient.from_env())
-    if not seller.has_token:
-        print(NO_TOKEN_NOTICE, file=sys.stderr, flush=True)
+    if seller.token_problem:
+        print(f"{PUBLIC_ONLY_NOTICE} {seller.token_problem}", file=sys.stderr, flush=True)
     # Before serving, which blocks. Then serve anyway: JSON-RPC typed in by hand
     # still gets answered.
     if sys.stdin.isatty():

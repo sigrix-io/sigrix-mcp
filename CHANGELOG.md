@@ -31,8 +31,25 @@ request, and a server with a token sends what it sent.
   answers with the same instructions and sends nothing. `list_categories`
   works without a token, as its description already said. A script that relied
   on the exit status to notice a missing token has to read stderr instead.
+- An error answer that is not the platform's JSON, such as a proxy's HTML page,
+  is relayed to the model up to 500 characters and says that it was cut. The
+  platform's own refusals are still relayed in full.
 - The package's description and the server's instructions say that it finds
   skills as well as publishes listings.
+
+### Security
+
+- A `SIGRIX_SELLER_TOKEN` with a line break or another control character inside
+  it was repeated to the model, in the HTTP library's error about the header it
+  could not send. Such a token is now refused where it is read, without being
+  repeated: on stderr at start, and by every seller tool. No error the library
+  raises about a request's headers is relayed any more.
+
+### Fixed
+
+- An error answer whose JSON is a list or a string, rather than an object,
+  reaches the model as a refusal with its status. It was a bare
+  `Error executing tool <name>`.
 
 ## [0.3.1] — 2026-12-13
 

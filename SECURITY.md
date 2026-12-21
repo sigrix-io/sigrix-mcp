@@ -21,7 +21,8 @@ One secret: the seller API token in `SIGRIX_SELLER_TOKEN`. It is
 optional: the tools that read the public store work without it. The server
 sends it only in the `Authorization` header of seller API requests to
 `SIGRIX_BASE_URL`, never on a store API request, never logs it, and never
-writes it to disk. The token can create, edit and submit
+writes it to disk. A token holding a character no header can carry is refused
+without being repeated. The token can create, edit and submit
 the holder's own draft listings for review; it cannot approve or publish, and
 it reaches no other route on the platform.
 

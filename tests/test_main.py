@@ -25,7 +25,7 @@ import pytest
 
 from sigrix_mcp import __main__ as entry
 from sigrix_mcp import server as srv
-from sigrix_mcp.client import TOKEN_ENV
+from sigrix_mcp.client import TOKEN_ENV, TOKEN_MALFORMED, TOKEN_MISSING
 
 TOKEN = "sgx_test-token-value"  # noqa: S105 - a fixture, not a credential
 README = Path(__file__).resolve().parents[1] / "README.md"
@@ -81,7 +81,11 @@ def test_the_hint_goes_to_a_terminal_on_stderr_and_a_client_sees_nothing(
     assert serving == ["stdio"]
 
 
-@pytest.mark.parametrize("value", [None, "", "  "], ids=["unset", "empty", "blank"])
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [(None, TOKEN_MISSING), ("", TOKEN_MISSING), ("  ", TOKEN_MISSING), ("sgx_x\ny", TOKEN_MALFORMED)],
+    ids=["unset", "empty", "blank", "malformed"],
+)
 @pytest.mark.parametrize(
     ("stdin", "hint"),
     [(_Terminal(), entry.STARTUP_HINT + "\n"), (io.StringIO(), "")],
@@ -92,6 +96,7 @@ def test_without_a_token_the_server_says_so_on_stderr_and_serves(
     capsys: pytest.CaptureFixture[str],
     serving: list[str],
     value: str | None,
+    reason: str,
     stdin: io.StringIO,
     hint: str,
 ) -> None:
@@ -108,8 +113,8 @@ def test_without_a_token_the_server_says_so_on_stderr_and_serves(
 
     out, err = capsys.readouterr()
     assert out == ""
-    assert err == entry.NO_TOKEN_NOTICE + "\n" + hint
-    assert f"{TOKEN_ENV} is not set" in entry.NO_TOKEN_NOTICE
+    assert err == f"{entry.PUBLIC_ONLY_NOTICE} {reason}\n{hint}"
+    assert "sgx_x" not in err
     assert serving == ["stdio"]
 
 
@@ -179,7 +184,7 @@ def test_the_running_server_answers_a_client_with_no_token() -> None:
     )
 
     assert json.loads(proc.stdout)["result"]["serverInfo"]["name"] == "sigrix"
-    assert proc.stderr == entry.NO_TOKEN_NOTICE + "\n"
+    assert proc.stderr == f"{entry.PUBLIC_ONLY_NOTICE} {TOKEN_MISSING}\n"
     assert proc.returncode == 0
 
 
