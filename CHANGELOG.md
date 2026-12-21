@@ -6,6 +6,57 @@ described in `VERSIONING.md`.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-21
+
+A MINOR release under `VERSIONING.md`: two new tools, and a server that starts
+without a token. No existing tool changes its name, arguments or description. An
+`item_id` that is not a plain id is now refused before anything is sent; every
+id the platform issues is sent as before.
+
+### Added
+
+- **`search_skills` and `get_skill`**, which find a skill on Sigrix with no
+  account: a search by keyword, category and price, with paging, and one
+  skill's store entry. Every keyword has to match, and the description says so. Each is one GET to the public store API
+  (`/api/store/v1/skills` and `/api/store/v1/skills/{slug}`) and carries no
+  token. They answer the store's structured data as it is, with the store's own
+  sentence on how a skill is got beside it. An entry is not the skill's text.
+- `SUPPORTED_STORE_API_VERSION`, a pin for the store API like the seller API's.
+  The store's index is read once a session, and a version this release does not
+  know refuses the two store tools with an upgrade message. The two pins are
+  independent: neither API's version stops the other's tools.
+
+### Changed
+
+- **The server starts without `SIGRIX_SELLER_TOKEN`**, where it exited with
+  status 2. It says on stderr, at every such start, that the token is not set
+  and how to set it. Every tool is still listed; one that needs the token
+  answers with the same instructions and sends nothing. `list_categories`
+  works without a token, as its description already said. A script that relied
+  on the exit status to notice a missing token has to read stderr instead.
+- An error answer that is not the platform's JSON, such as a proxy's HTML page,
+  is relayed to the model up to 500 characters and says that it was cut. The
+  platform's own refusals are still relayed in full.
+- The package's description and the server's instructions say that it finds
+  skills as well as publishes listings.
+
+### Security
+
+- `get_listing`, `update_draft`, `check_draft`, `submit_for_review` and
+  `export_skill_md` put `item_id` into the request's path as it came, so an id
+  holding `/`, `..` or `?` reached another route of the seller API with the
+  token: `abc/submit?x=` made a check a submit. An `item_id` that is not one
+  plain path segment is now refused, with nothing sent and no file written.
+- A `SIGRIX_SELLER_TOKEN` with a line break or another control character inside
+  it was repeated to the model in an HTTP error. It is now refused at start and
+  by every seller tool, without being repeated.
+
+### Fixed
+
+- An error answer whose JSON is a list or a string, rather than an object,
+  reaches the model as a refusal with its status. It was a bare
+  `Error executing tool <name>`.
+
 ## [0.3.1] — 2026-12-13
 
 A PATCH release under `VERSIONING.md`: one dependency marker and a README

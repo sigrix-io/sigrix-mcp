@@ -17,9 +17,12 @@ Redact your token before attaching anything.
 
 ## What this server holds
 
-One secret: the seller API token in `SIGRIX_SELLER_TOKEN`. The server sends it
-only in the `Authorization` header of requests to `SIGRIX_BASE_URL`, never
-logs it, and never writes it to disk. The token can create, edit and submit
+One secret: the seller API token in `SIGRIX_SELLER_TOKEN`. It is
+optional: the tools that read the public store work without it. The server
+sends it only in the `Authorization` header of seller API requests to
+`SIGRIX_BASE_URL`, never on a store API request, never logs it, and never
+writes it to disk. A token holding a character no header can carry is refused
+without being repeated. The token can create, edit and submit
 the holder's own draft listings for review; it cannot approve or publish, and
 it reaches no other route on the platform.
 
@@ -41,9 +44,10 @@ The old token stops working on the next request.
   a finding: a way to make either tool touch a path the client did not show
   the user, or a way to reach one without the client getting the chance to
   ask.
-- **The API version pin.** The server refuses to run against a platform
-  serving an `api_version` it does not know. A way to make it proceed anyway,
-  or to satisfy the check from something that is not the configured platform,
+- **The API version pins.** The seller tools refuse to run against a platform
+  serving an `api_version` they do not know, and the store tools against a
+  store API `version` they do not know. A way to make either proceed anyway,
+  or to satisfy a check from something that is not the configured platform,
   is a finding.
 - **Defects in the repository itself**: the CI workflows, the packaging, and
   the contents of the published wheel.
@@ -68,7 +72,7 @@ The old token stops working on the next request.
 
 | Version | Status |
 |---|---|
-| 0.2.x | Pre-release — supported |
+| 0.4.x | Pre-release — supported |
 
 This package is pre-1.0 and [VERSIONING.md](VERSIONING.md) says what that
 means. There is no back-porting, because there is nothing to back-port to: a

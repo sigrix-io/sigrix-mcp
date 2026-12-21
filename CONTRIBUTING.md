@@ -31,7 +31,8 @@ the tracker.
 ## What fits
 
 - A bug in how a tool builds its request or reads the answer.
-- A new tool that is one request to one seller API route that exists.
+- A new tool that is one request to one route that exists, on the seller API or
+  the public store API.
 - Better tool descriptions and prompts — they are what the host model reads.
 - Client configuration examples for an MCP client not covered in the README.
 
@@ -40,7 +41,8 @@ the tracker.
 - Validation of listing content on this side. `check_draft` is the authority;
   a rule copied here drifts the first time the platform moves it.
 - Model calls, caching, or state beyond the process.
-- Anything that reads or writes something other than the seller's own listings.
+- Anything that writes something other than the seller's own listings, or reads
+  more than those and what the public store API serves to everyone.
 
 ## Before opening an issue
 

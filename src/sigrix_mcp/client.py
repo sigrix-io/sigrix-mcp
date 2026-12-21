@@ -1,9 +1,14 @@
-"""The HTTP client under every tool: base URL, bearer token, version pin, error shape.
+"""The HTTP clients under every tool: base URL, bearer token, version pins, error shape.
+
+Two clients, one per API. :class:`SigrixClient` talks to the seller API with
+the seller's token; :class:`SigrixStoreClient` reads the public store API and
+never holds the token. Each checks its own API's version and not the other's.
 
 Configuration is two environment variables:
 
 - ``SIGRIX_SELLER_TOKEN`` — the seller API token minted on
-  ``/account/settings``. Required. Never logged, never echoed.
+  ``/account/settings``. Only the seller tools need it. Never logged, never
+  echoed.
 - ``SIGRIX_BASE_URL`` — the platform to talk to. Optional; defaults to the
   production site. Set it to a staging host to try things out.
 
@@ -22,11 +27,27 @@ from typing import Any
 
 import httpx
 
-from . import SUPPORTED_API_VERSION, __version__
+from . import SUPPORTED_API_VERSION, SUPPORTED_STORE_API_VERSION, __version__
 
 DEFAULT_BASE_URL = "https://sigrix.io"
 TOKEN_ENV = "SIGRIX_SELLER_TOKEN"  # noqa: S105 — the variable's name, not a value
 BASE_URL_ENV = "SIGRIX_BASE_URL"
+
+#: What a seller with no usable token is told, on stderr at start and by any
+#: seller tool that is called. The second never repeats the value: the HTTP
+#: library would, in its "Illegal header value" error.
+TOKEN_MISSING = (
+    f"{TOKEN_ENV} is not set. Mint a seller API token on your Sigrix account settings page, put it in the "
+    f"MCP client's environment for this server, and restart the server."
+)
+TOKEN_MALFORMED = (
+    f"{TOKEN_ENV} is set, but holds a character no token has, such as a line break. Copy the token again from "
+    f"your Sigrix account settings page into the MCP client's environment for this server, and restart the server."
+)
+
+#: How much of an error body that is not the platform's JSON is relayed. A
+#: proxy's HTML page says what it has to in its first lines.
+MAX_RELAYED_TEXT = 500
 
 
 class SigrixError(RuntimeError):
@@ -55,10 +76,18 @@ class SigrixApiError(SigrixError):
         return f"Sigrix answered {self.status_code} — {prefix}{self.message}"
 
 
+def _bounded(text: str) -> str:
+    """``text``, cut at `MAX_RELAYED_TEXT` characters and saying so."""
+    text = text.strip()
+    if len(text) <= MAX_RELAYED_TEXT:
+        return text
+    return f"{text[:MAX_RELAYED_TEXT]}… (cut: the first {MAX_RELAYED_TEXT} of {len(text)} characters)"
+
+
 def _message_from_detail(detail: Any, status_code: int) -> tuple[str, str]:
     """``(message, code)`` out of a FastAPI ``detail``, which is a string or a dict."""
     if isinstance(detail, str):
-        return detail, ""
+        return detail or f"HTTP {status_code}", ""
     if isinstance(detail, dict):
         message = str(detail.get("message") or detail.get("detail") or "")
         code = str(detail.get("code") or "")
@@ -74,32 +103,101 @@ def _message_from_detail(detail: Any, status_code: int) -> tuple[str, str]:
         parts = []
         for entry in detail:
             if isinstance(entry, dict):
-                location = ".".join(str(piece) for piece in entry.get("loc", []) if piece != "body")
+                location = ".".join(str(piece) for piece in entry.get("loc", []) if piece not in ("body", "query"))
                 parts.append(f"{location}: {entry.get('msg', '')}".strip(": "))
         return "; ".join(parts) or f"HTTP {status_code}", "validation_error"
     return f"HTTP {status_code}", ""
 
 
-class SigrixClient:
-    """One authenticated session against the seller API."""
+def _base_url_from_env() -> str:
+    return (os.getenv(BASE_URL_ENV) or DEFAULT_BASE_URL).strip()
+
+
+class _PlatformClient:
+    """What both clients share: one base URL, and errors in the platform's own words."""
 
     def __init__(
         self,
         *,
         base_url: str,
-        token: str,
+        headers: dict[str, str] | None = None,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        if not token:
-            raise SigrixConfigError(f"{TOKEN_ENV} is empty; mint a seller API token on /account/settings.")
         self._http = httpx.Client(
             base_url=base_url.rstrip("/"),
             headers={
-                "Authorization": f"Bearer {token}",
+                **(headers or {}),
                 "Accept": "application/json",
                 "User-Agent": f"sigrix-mcp/{__version__}",
             },
+            timeout=timeout,
+            transport=transport,
+        )
+
+    @property
+    def base_url(self) -> str:
+        return str(self._http.base_url)
+
+    def _raise_for(self, response: httpx.Response) -> None:
+        if response.is_success:
+            return
+        try:
+            body = response.json()
+        except ValueError:
+            body = response.text
+        # The platform answers an object with a ``detail``, relayed in full.
+        # Anything else came from something in front of it.
+        detail = body.get("detail") if isinstance(body, dict) else body
+        if isinstance(body, str):
+            detail = _bounded(body)
+        message, code = _message_from_detail(detail, response.status_code)
+        raise SigrixApiError(status_code=response.status_code, message=message, code=code, detail=detail)
+
+    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return self._http.request(method, path, **kwargs)
+        except httpx.LocalProtocolError:
+            # Its text quotes the header it refused, and one header is the token.
+            raise SigrixError("The request could not be sent: the HTTP library refused to build it.") from None
+
+    def _request_json(
+        self, method: str, path: str, *, json: Any = None, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        response = self._send(method, path, json=json, params=params)
+        self._raise_for(response)
+        body = response.json()
+        return body if isinstance(body, dict) else {"result": body}
+
+    def close(self) -> None:
+        self._http.close()
+
+
+class SigrixClient(_PlatformClient):
+    """One session against the seller API, authenticated when there is a token.
+
+    With no token, or one no header can carry, it sends no ``Authorization``
+    header, which is enough for the one public route (``/api/categories``). A tool that needs the seller calls
+    :meth:`require_token` first.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token: str = "",
+        timeout: float = 30.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        #: Why the seller tools cannot run, or ``""`` when they can.
+        self.token_problem = ""
+        if not token:
+            self.token_problem = TOKEN_MISSING
+        elif not (token.isascii() and token.isprintable()):
+            self.token_problem = TOKEN_MALFORMED
+        super().__init__(
+            base_url=base_url,
+            headers=None if self.token_problem else {"Authorization": f"Bearer {token}"},
             timeout=timeout,
             transport=transport,
         )
@@ -108,17 +206,11 @@ class SigrixClient:
     @classmethod
     def from_env(cls, *, transport: httpx.BaseTransport | None = None) -> SigrixClient:
         token = (os.getenv(TOKEN_ENV) or "").strip()
-        if not token:
-            raise SigrixConfigError(
-                f"{TOKEN_ENV} is not set. Mint a seller API token on your Sigrix account settings page "
-                f"and put it in the MCP client's environment for this server."
-            )
-        base_url = (os.getenv(BASE_URL_ENV) or DEFAULT_BASE_URL).strip()
-        return cls(base_url=base_url, token=token, transport=transport)
+        return cls(base_url=_base_url_from_env(), token=token, transport=transport)
 
-    @property
-    def base_url(self) -> str:
-        return str(self._http.base_url)
+    def require_token(self) -> None:
+        if self.token_problem:
+            raise SigrixConfigError(self.token_problem)
 
     # -- the version pin -------------------------------------------------------
 
@@ -139,16 +231,6 @@ class SigrixClient:
 
     # -- requests --------------------------------------------------------------
 
-    def _raise_for(self, response: httpx.Response) -> None:
-        if response.is_success:
-            return
-        try:
-            detail = response.json().get("detail")
-        except ValueError:
-            detail = response.text
-        message, code = _message_from_detail(detail, response.status_code)
-        raise SigrixApiError(status_code=response.status_code, message=message, code=code, detail=detail)
-
     def _json(
         self,
         method: str,
@@ -160,10 +242,7 @@ class SigrixClient:
     ) -> dict[str, Any]:
         if check_version:
             self.ensure_supported()
-        response = self._http.request(method, path, json=json, params=params)
-        self._raise_for(response)
-        body = response.json()
-        return body if isinstance(body, dict) else {"result": body}
+        return self._request_json(method, path, json=json, params=params)
 
     def get_json(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
         return self._json("GET", path, params=params)
@@ -176,12 +255,46 @@ class SigrixClient:
 
     def get_text(self, path: str) -> str:
         self.ensure_supported()
-        response = self._http.request("GET", path, headers={"Accept": "text/markdown, */*"})
+        response = self._send("GET", path, headers={"Accept": "text/markdown, */*"})
         self._raise_for(response)
         return response.text
 
-    def close(self) -> None:
-        self._http.close()
+
+class SigrixStoreClient(_PlatformClient):
+    """One session against the public store API. It reads, and it holds no token to send."""
+
+    INDEX = "/api/store/v1/"
+
+    def __init__(self, *, base_url: str, timeout: float = 30.0, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(base_url=base_url, timeout=timeout, transport=transport)
+        self._index: dict[str, Any] | None = None
+
+    @classmethod
+    def from_env(cls, *, transport: httpx.BaseTransport | None = None) -> SigrixStoreClient:
+        return cls(base_url=_base_url_from_env(), transport=transport)
+
+    def index(self) -> dict[str, Any]:
+        """The store API's own description of itself, read once and cached for the session."""
+        if self._index is None:
+            self._index = self._request_json("GET", self.INDEX)
+        return self._index
+
+    def ensure_supported(self) -> None:
+        served = str(self.index().get("version") or "")
+        if served != SUPPORTED_STORE_API_VERSION:
+            raise SigrixApiVersionError(
+                f"{self.base_url} serves store API version {served!r}; this sigrix-mcp release ({__version__}) "
+                f"understands {SUPPORTED_STORE_API_VERSION!r}. Upgrade sigrix-mcp (or pin the matching release)."
+            )
+
+    def how_a_skill_is_got(self) -> str:
+        """The store's own sentence, off the index: this package never words it."""
+        return str(self.index().get("how_a_skill_is_got") or "")
+
+    def get_json(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``path`` is relative to the store API's index."""
+        self.ensure_supported()
+        return self._request_json("GET", self.INDEX + path, params=params)
 
 
 __all__ = [
@@ -192,5 +305,8 @@ __all__ = [
     "SigrixClient",
     "SigrixConfigError",
     "SigrixError",
+    "SigrixStoreClient",
     "TOKEN_ENV",
+    "TOKEN_MALFORMED",
+    "TOKEN_MISSING",
 ]

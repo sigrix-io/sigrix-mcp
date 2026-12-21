@@ -18,9 +18,11 @@ body:
         - create_draft
         - export_skill_md
         - get_listing
+        - get_skill
         - import_skill_md
         - list_categories
         - list_my_listings
+        - search_skills
         - submit_for_review
         - update_draft
         - Not a tool — startup, auth, or the API version check

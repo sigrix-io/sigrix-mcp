@@ -4,7 +4,7 @@ Semantic versioning, `MAJOR.MINOR.PATCH`, released from a `vX.Y.Z` tag.
 
 - **PATCH**: a fix that changes no tool name, no argument and no request body.
 - **MINOR**: a new tool or argument, or a changed description; also every bump
-  of `SUPPORTED_API_VERSION`, because a release that pins a new platform
+  of `SUPPORTED_API_VERSION` or `SUPPORTED_STORE_API_VERSION`, because a release that pins a new platform
   version stops working against the old one.
 - **MAJOR**: a removed or renamed tool, or a changed argument.
 
@@ -15,6 +15,9 @@ so when it does.
 the release was written against. The server reads the platform's
 `api_version` once per session and refuses to run on a mismatch; the
 platform's own test suite carries the same literal, so the two move together.
+
+`SUPPORTED_STORE_API_VERSION` is the same pin for the public store API, read
+from the `version` its index serves. Each pin stops only its own API's tools.
 
 ## Releasing
 

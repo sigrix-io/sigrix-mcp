@@ -14,7 +14,8 @@ The two contracts this repository has. Delete the rows that do not apply.
 - [ ] A tool **description** or prompt changed. These are what the host model
       reads to decide what to call, so a wording change is a behaviour change
       even though no test needs to move. Say what you expect it to change.
-- [ ] The pinned seller API version (`SUPPORTED_API_VERSION`) changed.
+- [ ] A pinned API version (`SUPPORTED_API_VERSION`,
+      `SUPPORTED_STORE_API_VERSION`) changed.
 -->
 
 ## The test that fails without it
