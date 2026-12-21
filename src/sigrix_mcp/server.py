@@ -219,11 +219,22 @@ def _reported(tool: Callable[_P, _R]) -> Callable[_P, _R]:
     return call
 
 
-#: One plain segment of a path. It is not the store's rule for a slug, which the
-#: store keeps: it is what keeps `get_skill` on one route. Quoting is not enough,
-#: because the platform decodes ``%2F`` and then resolves the dots, so a quoted
-#: ``../solutions`` was answered with the store's list of solutions.
+#: One plain segment of a path: what keeps a tool on its own route. It is not the
+#: platform's rule for an id or a slug, which the platform keeps. Quoting is not
+#: enough: the platform decodes ``%2F`` and then resolves the dots, so a quoted
+#: ``../solutions`` was answered with the store's list of solutions. Unquoted, a
+#: ``?`` cuts the path short, so an id could turn a check into a submit.
 _ONE_SEGMENT = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+
+
+def _segment(argument: str, value: str) -> str:
+    """``value``, refused unless it is one plain segment, before a request is built from it."""
+    if not _ONE_SEGMENT.fullmatch(value):
+        raise ValueError(
+            f"{argument} must be one plain id: letters, digits, hyphens, underscores and dots, "
+            f"not starting with a dot; got {value!r}."
+        )
+    return value
 
 
 def _needs_token(tool: Callable[_P, _R]) -> Callable[_P, _R]:
@@ -285,9 +296,7 @@ def search_skills(
 )
 @_reported
 def get_skill(slug: str) -> dict[str, Any]:
-    if not _ONE_SEGMENT.fullmatch(slug):
-        raise ValueError(f"slug must name one skill, by the `id` of an item from search_skills; got {slug!r}.")
-    entry = _store().get_json(f"skills/{slug}")
+    entry = _store().get_json(f"skills/{_segment('slug', slug)}")
     return {"skill": entry, "how_a_skill_is_got": _store().how_a_skill_is_got()}
 
 
@@ -332,7 +341,7 @@ def list_my_listings(item_type: str | None = None) -> dict[str, Any]:
 @_reported
 @_needs_token
 def get_listing(item_type: str, item_id: str) -> dict[str, Any]:
-    return _sigrix().get_json(f"/api/items/{_check_type(item_type)}/{item_id}")
+    return _sigrix().get_json(f"/api/items/{_check_type(item_type)}/{_segment('item_id', item_id)}")
 
 
 @server.tool(
@@ -388,7 +397,7 @@ def create_draft(
 def update_draft(item_type: str, item_id: str, fields: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(fields, dict) or not fields:
         raise ValueError("fields must be a non-empty object of ItemUpdate fields.")
-    return _sigrix().patch_json(f"/api/items/{_check_type(item_type)}/{item_id}", json=fields)
+    return _sigrix().patch_json(f"/api/items/{_check_type(item_type)}/{_segment('item_id', item_id)}", json=fields)
 
 
 @server.tool(
@@ -403,7 +412,7 @@ def update_draft(item_type: str, item_id: str, fields: dict[str, Any]) -> dict[s
 @_reported
 @_needs_token
 def check_draft(item_type: str, item_id: str) -> dict[str, Any]:
-    return _sigrix().post_json(f"/api/items/{_check_type(item_type)}/{item_id}/check")
+    return _sigrix().post_json(f"/api/items/{_check_type(item_type)}/{_segment('item_id', item_id)}/check")
 
 
 @server.tool(
@@ -416,7 +425,7 @@ def check_draft(item_type: str, item_id: str) -> dict[str, Any]:
 @_reported
 @_needs_token
 def submit_for_review(item_type: str, item_id: str) -> dict[str, Any]:
-    return _sigrix().post_json(f"/api/items/{_check_type(item_type)}/{item_id}/submit")
+    return _sigrix().post_json(f"/api/items/{_check_type(item_type)}/{_segment('item_id', item_id)}/submit")
 
 
 @server.tool(
@@ -446,7 +455,7 @@ def import_skill_md(path: str, category: str, tags: list[str] | None = None) -> 
 @_reported
 @_needs_token
 def export_skill_md(item_id: str, path: str | None = None) -> dict[str, Any]:
-    markdown = _sigrix().get_text(f"/api/items/skill/{item_id}/skill.md")
+    markdown = _sigrix().get_text(f"/api/items/skill/{_segment('item_id', item_id)}/skill.md")
     written: str | None = None
     if path:
         target = Path(path).expanduser()

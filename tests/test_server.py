@@ -690,7 +690,7 @@ def test_a_slug_that_is_not_one_plain_segment_is_refused_and_nothing_is_sent(sto
 
     is_error, text = _model_reads({"get_skill": {"slug": slug}})["get_skill"]
     assert is_error
-    assert "slug must name one skill" in text
+    assert "slug must be one plain id" in text
     assert store.requests == []
 
 
@@ -843,3 +843,67 @@ def test_the_platforms_own_refusal_is_relayed_whole():
 
     message = "Missing: " + "a label, " * 200 + "the last one."
     assert message in _store_answers(httpx.Response(422, json={"detail": message}))[1]
+
+
+# ---------------------------------------------------------------------------
+# An id is one segment of a seller route, and the request carries the token
+# ---------------------------------------------------------------------------
+
+#: Every tool that builds a path from an `item_id`: its other arguments, and the request it makes.
+ITEM_ID_TOOLS: dict[str, tuple[dict[str, Any], str, str]] = {
+    "get_listing": ({"item_type": "prompt"}, "GET", "/api/items/prompt/{}"),
+    "update_draft": ({"item_type": "prompt", "fields": {"name": "x"}}, "PATCH", "/api/items/prompt/{}"),
+    "check_draft": ({"item_type": "prompt"}, "POST", "/api/items/prompt/{}/check"),
+    "submit_for_review": ({"item_type": "prompt"}, "POST", "/api/items/prompt/{}/submit"),
+    "export_skill_md": ({}, "GET", "/api/items/skill/{}/skill.md"),
+}
+
+
+def test_every_tool_that_takes_an_item_id_is_in_the_table():
+    tools = [tool.model_dump(by_alias=True) for tool in asyncio.run(srv.server.list_tools())]
+    assert sorted(ITEM_ID_TOOLS) == sorted(t["name"] for t in tools if "item_id" in t["inputSchema"]["properties"])
+
+
+@pytest.mark.parametrize("tool", sorted(ITEM_ID_TOOLS))
+@pytest.mark.parametrize(
+    "item_id",
+    [
+        "../../categories",
+        "abc/submit?x=",
+        "..%2F..%2Fcategories",
+        "a%2Fb",
+        "a#b",
+        "a\\b",
+        ".",
+        "..",
+        "",
+        " ",
+        "a\nb",
+        "a\n",
+    ],
+)
+def test_an_item_id_that_is_not_one_plain_segment_is_refused_and_nothing_is_sent(
+    platform: FakePlatform, tmp_path: Path, tool: str, item_id: str
+):
+    """``abc/submit?x=`` made a check POST to the submit route, under the seller's token."""
+
+    arguments = {**ITEM_ID_TOOLS[tool][0], "item_id": item_id}
+    target = tmp_path / "SKILL.md"
+    if tool == "export_skill_md":
+        arguments["path"] = str(target)
+    is_error, text = _model_reads({tool: arguments})[tool]
+    assert is_error
+    assert "item_id must be one plain id" in text
+    assert platform.requests == []
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("tool", sorted(ITEM_ID_TOOLS))
+@pytest.mark.parametrize("item_id", ["0b0f3c1e-8a52-4d0e-9d6b-2f1f6f0a7c11", "0b0f3c1e8a524d0e9d6b2f1f6f0a7c11"])
+def test_an_id_the_platform_issues_is_sent_as_it_is(platform: FakePlatform, tool: str, item_id: str):
+    """The canary, in both spellings of a UUID."""
+
+    arguments, method, route = ITEM_ID_TOOLS[tool]
+    _model_reads({tool: {**arguments, "item_id": item_id}})
+    sent = platform.requests[-1]
+    assert (sent.method, sent.url.raw_path) == (method, route.format(item_id).encode())

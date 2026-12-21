@@ -7,8 +7,9 @@ described in `VERSIONING.md`.
 ## [Unreleased]
 
 Two new tools and a server that starts without a token, so a MINOR bump under
-`VERSIONING.md`. No existing tool changes its name, arguments, description or
-request, and a server with a token sends what it sent.
+`VERSIONING.md`. No existing tool changes its name, arguments or description. An
+`item_id` that is not a plain id is now refused before anything is sent; every
+id the platform issues is sent as before.
 
 ### Added
 
@@ -39,11 +40,14 @@ request, and a server with a token sends what it sent.
 
 ### Security
 
+- `get_listing`, `update_draft`, `check_draft`, `submit_for_review` and
+  `export_skill_md` put `item_id` into the request's path as it came, so an id
+  holding `/`, `..` or `?` reached another route of the seller API with the
+  token: `abc/submit?x=` made a check a submit. An `item_id` that is not one
+  plain path segment is now refused, with nothing sent and no file written.
 - A `SIGRIX_SELLER_TOKEN` with a line break or another control character inside
-  it was repeated to the model, in the HTTP library's error about the header it
-  could not send. Such a token is now refused where it is read, without being
-  repeated: on stderr at start, and by every seller tool. No error the library
-  raises about a request's headers is relayed any more.
+  it was repeated to the model in an HTTP error. It is now refused at start and
+  by every seller tool, without being repeated.
 
 ### Fixed
 
