@@ -236,8 +236,11 @@ def _needs_token(tool: Callable[_P, _R]) -> Callable[_P, _R]:
 
 @server.tool(
     description=(
-        "Search the skills listed on Sigrix. Every argument is optional: `q` is the job to be done, in "
-        "words; `category` is a slug from list_categories; `price` (such as free) and `sort` (such as "
+        "Search the skills listed on Sigrix. Every argument is optional. `q` is keywords: a skill matches "
+        "when every word of `q` appears in its name, summary, category or tags, in any case, so one or two "
+        "keywords find more than a sentence does. No match means no skill has all of those words, not that "
+        "none does the job: fewer or other words, or `category` with no `q`, find more. "
+        "`category` is a slug from list_categories; `price` (such as free) and `sort` (such as "
         "newest) take the store's own values, and any other is refused with the ones it accepts; `page` "
         "and `per_page` page through the matches. Public; no token needed. Returns `items`, `total`, "
         "`page` and `per_page`, plus `how_a_skill_is_got`, the store's own sentence on that. Each item is "

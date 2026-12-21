@@ -107,7 +107,7 @@ Tools:
 
 | Tool | What it is |
 | --- | --- |
-| `search_skills` | The store's skills, by the job to be done, category and price, a page at a time. No token. |
+| `search_skills` | The store's skills, by keyword, category and price, a page at a time. Every keyword must match, so one or two find more than a sentence. No token. |
 | `get_skill` | One skill's store entry. No token. |
 | `list_categories` | The category slugs Sigrix accepts, with a sentence each. No token. |
 | `list_my_listings` | Your listings, any status, newest first. |

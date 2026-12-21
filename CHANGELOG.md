@@ -13,8 +13,8 @@ request, and a server with a token sends what it sent.
 ### Added
 
 - **`search_skills` and `get_skill`**, which find a skill on Sigrix with no
-  account: a search by the job to be done, category and price, with paging,
-  and one skill's store entry. Each is one GET to the public store API
+  account: a search by keyword, category and price, with paging, and one
+  skill's store entry. Every keyword has to match, and the description says so. Each is one GET to the public store API
   (`/api/store/v1/skills` and `/api/store/v1/skills/{slug}`) and carries no
   token. They answer the store's structured data as it is, with the store's own
   sentence on how a skill is got beside it. An entry is not the skill's text.

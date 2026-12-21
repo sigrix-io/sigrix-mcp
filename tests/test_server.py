@@ -628,7 +628,27 @@ def test_reading_a_skill_answers_its_entry_with_the_stores_sentence_beside_it(st
     assert (sent.method, sent.url.path) == ("GET", "/api/store/v1/skills/deploy-helper")
 
 
-def test_the_index_is_read_once_a_session_and_no_store_request_carries_the_token(store: FakeStore):
+def test_the_store_client_main_builds_never_sends_the_token_in_the_environment(monkeypatch: pytest.MonkeyPatch):
+    """Built as ``main()`` builds it, with the variable set: the one place a token could leak in from."""
+
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    fake = FakeStore()
+    transport = httpx.MockTransport(fake.handler)
+    srv.configure(SigrixClient.from_env(transport=transport), SigrixStoreClient.from_env(transport=transport))
+    try:
+        srv.search_skills("deploy")
+        srv.get_skill("deploy-helper")
+    finally:
+        srv.configure(None)
+
+    assert len(fake.requests) == 3
+    for request in fake.requests:
+        assert "Authorization" not in request.headers, request.url
+        assert TOKEN not in str(request.url)
+        assert not [name for name, value in request.headers.items() if TOKEN in value], request.url
+
+
+def test_the_index_is_read_once_a_session(store: FakeStore):
     srv.search_skills("deploy")
     srv.search_skills("release")
     srv.get_skill("deploy-helper")
@@ -639,7 +659,6 @@ def test_the_index_is_read_once_a_session_and_no_store_request_carries_the_token
         "/api/store/v1/skills",
         "/api/store/v1/skills/deploy-helper",
     ]
-    assert all("Authorization" not in request.headers for request in store.requests)
 
 
 def test_a_refusal_from_the_store_reaches_the_model_in_its_own_words(store: FakeStore):
@@ -710,3 +729,12 @@ def test_the_store_tools_say_whose_words_a_result_carries_and_that_no_token_is_n
         assert "no token needed" in tools[name], name
         assert "written by" in tools[name] and "seller" in tools[name], name
         assert f"`{name}`" in srv.INSTRUCTIONS, name
+
+
+def test_the_search_description_says_every_word_has_to_match():
+    """A sentence in `q` finds nothing, and a model told only "the job" reads that as no such skill."""
+
+    tools = {tool.name: tool.description for tool in asyncio.run(srv.server.list_tools())}
+    description = tools["search_skills"]
+    assert "every word of `q` appears in its name, summary, category or tags" in description
+    assert "fewer or other words, or `category` with no `q`, find more" in description
