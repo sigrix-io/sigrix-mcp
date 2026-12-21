@@ -1,9 +1,14 @@
-"""The MCP server: nine tools and five prompts over the Sigrix seller API.
+"""The MCP server: eleven tools and five prompts over two Sigrix APIs.
 
-Every tool is one request to one route. The routes, their bodies and the
-version this release pins are the platform's (``seller_api_openapi.json``,
-refreshed by ``scripts/sync_schemas.py``); the tool descriptions quote that
-file for the field names rather than restating them by hand.
+Every tool is one request to one route. Two tools read the public store API
+and need no account; the other nine are the seller API's, and all of those but
+``list_categories`` need the seller's token. Every tool is listed whether or
+not there is one: a seller tool called without it answers how to set it.
+
+The seller routes, their bodies and the version this release pins are the
+platform's (``seller_api_openapi.json``, refreshed by
+``scripts/sync_schemas.py``); the tool descriptions quote that file for the
+field names rather than restating them by hand.
 
 Every tool that changes anything says so in its description: a submission
 goes to moderation, and nothing goes live from here.
@@ -19,13 +24,14 @@ from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
+from urllib.parse import quote
 
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import SUPPORTED_API_VERSION, __version__
-from .client import SigrixClient, SigrixError
+from . import SUPPORTED_API_VERSION, SUPPORTED_STORE_API_VERSION, __version__
+from .client import TOKEN_ENV, SigrixClient, SigrixError, SigrixStoreClient
 from .guidance import FLOW, GUIDANCE_BY_TYPE, TYPE_LABELS
 
 #: The listing types this release covers: the three the seller API served from
@@ -131,8 +137,13 @@ ITEM_UPDATE_TYPED_FIELDS = _typed_fields("ItemUpdate")
 DRAFT_PROMPT_NAMES = tuple(f"draft_{item_type}_listing" for item_type in LISTING_TYPES)
 
 INSTRUCTIONS = f"""\
-Sigrix is a marketplace of AI building blocks. This server publishes {_type_list(LISTING_TYPES)} listings
-to it on behalf of the seller whose token it holds (sigrix-mcp {__version__}, seller API {SUPPORTED_API_VERSION}).
+Sigrix is a marketplace of AI building blocks. This server finds skills listed on it, and publishes
+{_type_list(LISTING_TYPES)} listings to it on behalf of a seller
+(sigrix-mcp {__version__}, store API {SUPPORTED_STORE_API_VERSION}, seller API {SUPPORTED_API_VERSION}).
+
+`search_skills` and `get_skill` read the public store, and `list_categories` the category slugs; none of
+the three needs an account. Every other tool acts on the seller's own listings and needs a seller API token
+in {TOKEN_ENV}; without one it answers how to set it.
 
 {FLOW}
 Use the {_name_list(DRAFT_PROMPT_NAMES)} prompts for what a good listing of each type looks like;
@@ -142,12 +153,14 @@ Use the {_name_list(DRAFT_PROMPT_NAMES)} prompts for what a good listing of each
 server = MCPServer(name="sigrix", version=__version__, instructions=INSTRUCTIONS)
 
 _client: SigrixClient | None = None
+_store_client: SigrixStoreClient | None = None
 
 
-def configure(client: SigrixClient | None) -> None:
-    """Install the client the tools use (tests pass one over a mock transport)."""
-    global _client
+def configure(client: SigrixClient | None, store: SigrixStoreClient | None = None) -> None:
+    """Install the clients the tools use (tests pass them over a mock transport)."""
+    global _client, _store_client
     _client = client
+    _store_client = store
 
 
 def _sigrix() -> SigrixClient:
@@ -155,6 +168,13 @@ def _sigrix() -> SigrixClient:
     if _client is None:
         _client = SigrixClient.from_env()
     return _client
+
+
+def _store() -> SigrixStoreClient:
+    global _store_client
+    if _store_client is None:
+        _store_client = SigrixStoreClient.from_env()
+    return _store_client
 
 
 def _check_type(item_type: str) -> str:
@@ -165,7 +185,7 @@ def _check_type(item_type: str) -> str:
 
 
 #: The failures a tool expects and the model should read: the platform refusing
-#: (`SigrixError` carries its own words), an argument this side refuses
+#: (`SigrixError` carries its own words, a missing token's included), an argument this side refuses
 #: (`ValueError`), a file that cannot be read or written (`OSError`), and a
 #: platform that cannot be reached (`httpx.HTTPError`).
 _ANTICIPATED_FAILURES: tuple[type[Exception], ...] = (SigrixError, ValueError, OSError, httpx.HTTPError)
@@ -198,8 +218,70 @@ def _reported(tool: Callable[_P, _R]) -> Callable[_P, _R]:
     return call
 
 
+def _needs_token(tool: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Refuse a seller tool with how to set the token, before it reads a file or sends anything."""
+
+    @functools.wraps(tool)
+    def call(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        _sigrix().require_token()
+        return tool(*args, **kwargs)
+
+    return call
+
+
 # ---------------------------------------------------------------------------
-# Tools
+# Tools: the public store, no account needed
+# ---------------------------------------------------------------------------
+
+
+@server.tool(
+    description=(
+        "Search the skills listed on Sigrix. Every argument is optional: `q` is the job to be done, in "
+        "words; `category` is a slug from list_categories; `price` (such as free) and `sort` (such as "
+        "newest) take the store's own values, and any other is refused with the ones it accepts; `page` "
+        "and `per_page` page through the matches. Public; no token needed. Returns `items`, `total`, "
+        "`page` and `per_page`, plus `how_a_skill_is_got`, the store's own sentence on that. Each item is "
+        "a skill's store entry, not the skill's text: its id, name, summary, category, price, seller and "
+        "the url of its page, among others. Names, summaries and the other listing text in a result are "
+        "written by sellers."
+    )
+)
+@_reported
+def search_skills(
+    q: str | None = None,
+    category: str | None = None,
+    price: str | None = None,
+    sort: str | None = None,
+    page: int | None = None,
+    per_page: int | None = None,
+) -> dict[str, Any]:
+    given = {"q": q, "category": category, "price": price, "sort": sort, "page": page, "per_page": per_page}
+    found = _store().get_json("skills", params={name: value for name, value in given.items() if value is not None})
+    return {**found, "how_a_skill_is_got": _store().how_a_skill_is_got()}
+
+
+@server.tool(
+    description=(
+        "Read one skill's store entry on Sigrix. `slug` is the `id` of an item from search_skills, which is "
+        "also the last part of its page's url. Public; no token needed. Returns `skill`, the entry: its "
+        "name, summary, category, tags, seller, price, the tools it asks for, the store's check result and "
+        "the url of its page, among others; and `how_a_skill_is_got`, the store's own sentence on that. "
+        "The entry does not include the skill's text. Its name, summary and other listing text are written "
+        "by the seller."
+    )
+)
+@_reported
+def get_skill(slug: str) -> dict[str, Any]:
+    # One path segment, or the request is for some other route: `quote` leaves
+    # dots alone, and an empty or all-dots segment resolves to the index or the list.
+    if not slug.strip(". "):
+        raise ValueError(f"slug must name one skill; got {slug!r}.")
+    entry = _store().get_json(f"skills/{quote(slug, safe='')}")
+    return {"skill": entry, "how_a_skill_is_got": _store().how_a_skill_is_got()}
+
+
+# ---------------------------------------------------------------------------
+# Tools: the seller's own listings
 # ---------------------------------------------------------------------------
 
 
@@ -224,6 +306,7 @@ def list_categories() -> dict[str, Any]:
     )
 )
 @_reported
+@_needs_token
 def list_my_listings(item_type: str | None = None) -> dict[str, Any]:
     params = {"item_type": _check_type(item_type)} if item_type else None
     return _sigrix().get_json("/api/items/mine", params=params)
@@ -236,6 +319,7 @@ def list_my_listings(item_type: str | None = None) -> dict[str, Any]:
     )
 )
 @_reported
+@_needs_token
 def get_listing(item_type: str, item_id: str) -> dict[str, Any]:
     return _sigrix().get_json(f"/api/items/{_check_type(item_type)}/{item_id}")
 
@@ -252,6 +336,7 @@ def get_listing(item_type: str, item_id: str) -> dict[str, Any]:
     )
 )
 @_reported
+@_needs_token
 def create_draft(
     item_type: str,
     name: str,
@@ -288,6 +373,7 @@ def create_draft(
     )
 )
 @_reported
+@_needs_token
 def update_draft(item_type: str, item_id: str, fields: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(fields, dict) or not fields:
         raise ValueError("fields must be a non-empty object of ItemUpdate fields.")
@@ -304,6 +390,7 @@ def update_draft(item_type: str, item_id: str, fields: dict[str, Any]) -> dict[s
     )
 )
 @_reported
+@_needs_token
 def check_draft(item_type: str, item_id: str) -> dict[str, Any]:
     return _sigrix().post_json(f"/api/items/{_check_type(item_type)}/{item_id}/check")
 
@@ -316,6 +403,7 @@ def check_draft(item_type: str, item_id: str) -> dict[str, Any]:
     )
 )
 @_reported
+@_needs_token
 def submit_for_review(item_type: str, item_id: str) -> dict[str, Any]:
     return _sigrix().post_json(f"/api/items/{_check_type(item_type)}/{item_id}/submit")
 
@@ -330,6 +418,7 @@ def submit_for_review(item_type: str, item_id: str) -> dict[str, Any]:
     )
 )
 @_reported
+@_needs_token
 def import_skill_md(path: str, category: str, tags: list[str] | None = None) -> dict[str, Any]:
     file_path = Path(path).expanduser()
     markdown = file_path.read_text(encoding="utf-8")
@@ -344,6 +433,7 @@ def import_skill_md(path: str, category: str, tags: list[str] | None = None) -> 
     )
 )
 @_reported
+@_needs_token
 def export_skill_md(item_id: str, path: str | None = None) -> dict[str, Any]:
     markdown = _sigrix().get_text(f"/api/items/skill/{item_id}/skill.md")
     written: str | None = None
@@ -413,9 +503,11 @@ __all__ = [
     "create_draft",
     "export_skill_md",
     "get_listing",
+    "get_skill",
     "import_skill_md",
     "list_categories",
     "list_my_listings",
+    "search_skills",
     "server",
     "submit_for_review",
     "update_draft",

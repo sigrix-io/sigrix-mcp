@@ -106,8 +106,8 @@ jobs:
           assert names, "the server lists no tools"
 
           # The console script is a declared entry point. Resolved rather than
-          # run: main() reads the environment and exits 2 without a token,
-          # which is its documented contract and not something to assert here.
+          # run: main() serves over stdio until its client hangs up, with
+          # or without a token, which tests/test_main.py covers.
           script = [e for e in entry_points(group="console_scripts") if e.name == "sigrix-mcp"]
           assert script, "the sigrix-mcp console script is not declared in the wheel"
           assert script[0].load().__name__ == "main"

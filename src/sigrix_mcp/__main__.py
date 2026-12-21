@@ -1,8 +1,11 @@
 """``sigrix-mcp`` / ``python -m sigrix_mcp``: run the server over stdio.
 
 The MCP client spawns this process and talks JSON-RPC over its stdin and
-stdout, so nothing may print to stdout. Configuration failures go to stderr
-and exit non-zero, which the client surfaces as the server failing to start.
+stdout, so nothing may print to stdout.
+
+No seller token is needed to start: the tools that read the public store work
+without one. A server started without it says so in one line on stderr, for the
+seller who meant to set it, and every seller tool says the same when called.
 
 A person who starts it in a terminal gets one line on stderr saying what it
 is waiting for: a stdio server waiting for its client's first message is
@@ -13,7 +16,7 @@ from __future__ import annotations
 
 import sys
 
-from .client import SigrixClient, SigrixConfigError
+from .client import TOKEN_MISSING, SigrixClient, SigrixStoreClient
 from .server import configure, server
 
 #: Shown only when stdin is a terminal. A client never sees it: it launches the
@@ -24,15 +27,18 @@ STARTUP_HINT = (
     "Add it to your client's configuration instead: https://github.com/sigrix-io/sigrix-mcp#configure-your-client"
 )
 
+#: Shown whenever there is no token, to a terminal and a client alike: a client
+#: that keeps its servers' stderr is where a seller who mistyped the variable
+#: looks.
+NO_TOKEN_NOTICE = f"sigrix-mcp: serving without a seller token, so only the public tools work. {TOKEN_MISSING}"
+
 
 def main() -> None:
-    try:
-        configure(SigrixClient.from_env())
-    except SigrixConfigError as exc:
-        print(f"sigrix-mcp: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
-    # After the token check, so a missing token is the only thing said, and
-    # before serving, which blocks. Then serve anyway: JSON-RPC typed in by hand
+    seller = SigrixClient.from_env()
+    configure(seller, SigrixStoreClient.from_env())
+    if not seller.has_token:
+        print(NO_TOKEN_NOTICE, file=sys.stderr, flush=True)
+    # Before serving, which blocks. Then serve anyway: JSON-RPC typed in by hand
     # still gets answered.
     if sys.stdin.isatty():
         print(STARTUP_HINT, file=sys.stderr, flush=True)

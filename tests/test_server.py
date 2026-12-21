@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,9 +25,9 @@ import pytest
 from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
-from sigrix_mcp import SUPPORTED_API_VERSION
+from sigrix_mcp import SUPPORTED_API_VERSION, SUPPORTED_STORE_API_VERSION
 from sigrix_mcp import server as srv
-from sigrix_mcp.client import SigrixApiError, SigrixClient, SigrixConfigError
+from sigrix_mcp.client import TOKEN_ENV, TOKEN_MISSING, SigrixApiError, SigrixClient, SigrixStoreClient
 
 TOKEN = "sgx_test-token-value"  # noqa: S105 - a fixture, not a credential
 
@@ -109,6 +110,11 @@ def platform() -> FakePlatform:
 
 
 def _model_reads(calls: dict[str, dict[str, Any]]) -> dict[str, tuple[bool, str]]:
+    """`_model_reads_each` for calls that name each tool once."""
+    return dict(zip(calls, _model_reads_each(list(calls.items())), strict=True))
+
+
+def _model_reads_each(calls: list[tuple[str, dict[str, Any]]]) -> list[tuple[bool, str]]:
     """Each call's error flag and text, as a client session hands them to the model.
 
     Through the SDK, not around it: from mcp 2.1 the SDK withholds the text of
@@ -117,14 +123,14 @@ def _model_reads(calls: dict[str, dict[str, Any]]) -> dict[str, tuple[bool, str]
     tests that called the tool functions directly stayed green.
     """
 
-    async def run() -> dict[str, tuple[bool, str]]:
-        read: dict[str, tuple[bool, str]] = {}
+    async def run() -> list[tuple[bool, str]]:
+        read: list[tuple[bool, str]] = []
         async with Client(srv.server) as client:
-            for name, arguments in calls.items():
+            for name, arguments in calls:
                 # By alias, so this reads the wire's `isError` whatever the SDK names the attribute.
                 result = (await client.call_tool(name, arguments)).model_dump(by_alias=True)
                 text = " ".join(str(part.get("text", "")) for part in result["content"])
-                read[name] = (bool(result.get("isError")), text)
+                read.append((bool(result.get("isError")), text))
         return read
 
     return asyncio.run(run())
@@ -143,6 +149,8 @@ def test_every_tool_and_prompt_is_registered():
             "submit_for_review",
             "import_skill_md",
             "export_skill_md",
+            "search_skills",
+            "get_skill",
         ]
     )
     for tool in tools:
@@ -167,8 +175,12 @@ def test_the_update_description_quotes_the_platforms_own_field_names():
         assert field in tools["update_draft"].description
 
 
-def test_a_version_the_release_does_not_know_refuses_every_tool(tmp_path: Path):
-    """Every tool, called as a client calls it, tells the model why and what to do about it."""
+#: The tools that read the store API, with a call for each.
+STORE_CALLS: dict[str, dict[str, Any]] = {"search_skills": {"q": "deploy"}, "get_skill": {"slug": "deploy-helper"}}
+
+
+def _seller_api_calls(tmp_path: Path) -> dict[str, dict[str, Any]]:
+    """A call for every tool on the seller API, checked against the tools registered."""
 
     skill = tmp_path / "SKILL.md"
     skill.write_text("---\nname: s\ndescription: d\n---\n\nbody\n", encoding="utf-8")
@@ -183,10 +195,16 @@ def test_a_version_the_release_does_not_know_refuses_every_tool(tmp_path: Path):
         "import_skill_md": {"path": str(skill), "category": "writing-content"},
         "export_skill_md": {"item_id": "s1"},
     }
-    # The table is the sweep's canary: a tool registered without a row here
-    # fails this line rather than going unswept.
-    assert sorted(calls) == sorted(tool.name for tool in asyncio.run(srv.server.list_tools()))
+    # The tables are the sweeps' canary: a tool registered without a row in
+    # either fails this line rather than going unswept.
+    assert sorted([*calls, *STORE_CALLS]) == sorted(tool.name for tool in asyncio.run(srv.server.list_tools()))
+    return calls
 
+
+def test_a_version_the_release_does_not_know_refuses_every_seller_tool(tmp_path: Path):
+    """Every tool, called as a client calls it, tells the model why and what to do about it."""
+
+    calls = _seller_api_calls(tmp_path)
     fake = FakePlatform(api_version="2")
     srv.configure(
         SigrixClient(base_url="https://sigrix.test", token=TOKEN, transport=httpx.MockTransport(fake.handler))
@@ -267,10 +285,36 @@ def test_the_token_never_leaves_the_authorization_header(platform: FakePlatform)
     assert TOKEN not in str(request.url)
 
 
-def test_an_unset_token_is_a_configuration_error(monkeypatch):
-    monkeypatch.delenv("SIGRIX_SELLER_TOKEN", raising=False)
-    with pytest.raises(SigrixConfigError):
-        SigrixClient.from_env()
+def test_with_no_token_every_seller_tool_says_how_to_set_it_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Listed, and answering: a seller who mistyped the variable learns why from the first call.
+
+    `import_skill_md` is given a file that does not exist: the token is what is
+    missing first, so it is what the answer names.
+    """
+
+    calls = _seller_api_calls(tmp_path)
+    calls["import_skill_md"]["path"] = str(tmp_path / "nowhere.md")
+    monkeypatch.delenv(TOKEN_ENV, raising=False)
+    fake = FakePlatform()
+    srv.configure(SigrixClient.from_env(transport=httpx.MockTransport(fake.handler)))
+    try:
+        # The seller API's one public route.
+        is_error, text = _model_reads({"list_categories": calls.pop("list_categories")})["list_categories"]
+        assert not is_error, text
+        assert [request.url.path for request in fake.requests] == ["/api/categories"] * 2
+        assert all("Authorization" not in request.headers for request in fake.requests)
+
+        fake.requests.clear()
+        read = _model_reads(calls)
+    finally:
+        srv.configure(None)
+    assert len(read) == 8
+    for name, (is_error, text) in read.items():
+        assert is_error, name
+        assert TOKEN_MISSING in text, (name, text)
+    assert fake.requests == []
 
 
 # ---------------------------------------------------------------------------
@@ -500,3 +544,169 @@ def test_the_new_briefs_name_their_item_type_and_say_what_no_tool_uploads():
     assert "item_type `assistant`" in assistant
     assert "no tool here uploads one" in mcp
     assert "no tool here uploads one" in assistant
+
+
+# ---------------------------------------------------------------------------
+# The public store: finding a skill, with no account
+# ---------------------------------------------------------------------------
+
+#: Not the live wording, so a copy of that kept in this package would fail here.
+HOW = "A sentence only the store's index carries."
+
+ENTRY = {
+    "id": "deploy-helper",
+    "name": "deploy-helper",
+    "summary": "Use when a release needs a checklist.",
+    "price": {"cents": 0, "currency": "usd"},
+    "url": "https://sigrix.test/skill/deploy-helper",
+}
+
+
+class FakeStore:
+    """Answers the store API's index, its list of skills and one skill, and records every request."""
+
+    def __init__(self, *, version: str = SUPPORTED_STORE_API_VERSION) -> None:
+        self.version = version
+        self.requests: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = request.url.path
+        if path == "/api/store/v1/":
+            return httpx.Response(200, json={"version": self.version, "how_a_skill_is_got": HOW})
+        if path == "/api/store/v1/skills":
+            if request.url.params.get("price") == "cheap":
+                refusal = {
+                    "type": "literal_error",
+                    "loc": ["query", "price"],
+                    "msg": "Input should be 'free' or 'paid'",
+                }
+                return httpx.Response(422, json={"detail": [refusal]})
+            return httpx.Response(200, json={"items": [ENTRY], "total": 1, "page": 1, "per_page": 24})
+        if path == "/api/store/v1/skills/deploy-helper":
+            return httpx.Response(200, json=ENTRY)
+        return httpx.Response(404, json={"detail": "Skill not found."})
+
+    def client(self) -> SigrixStoreClient:
+        return SigrixStoreClient(base_url="https://sigrix.test", transport=httpx.MockTransport(self.handler))
+
+
+@pytest.fixture()
+def store() -> Iterator[FakeStore]:
+    """The store beside a seller client that holds a token, which no store request may carry."""
+
+    fake = FakeStore()
+
+    def seller_api(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"a store tool called the seller API: {request.url}")
+
+    srv.configure(
+        SigrixClient(base_url="https://sigrix.test", token=TOKEN, transport=httpx.MockTransport(seller_api)),
+        fake.client(),
+    )
+    yield fake
+    srv.configure(None)
+
+
+def test_a_search_sends_what_it_was_given_and_answers_the_stores_list(store: FakeStore):
+    given = {"q": "price a quote", "category": "legal", "price": "free", "sort": "name", "page": 2, "per_page": 5}
+    found = srv.search_skills(**given)
+
+    assert found == {"items": [ENTRY], "total": 1, "page": 1, "per_page": 24, "how_a_skill_is_got": HOW}
+    sent = store.requests[-1]
+    assert (sent.method, sent.url.path) == ("GET", "/api/store/v1/skills")
+    assert dict(sent.url.params) == {name: str(value) for name, value in given.items()}
+
+    # What is left out is left to the store's own defaults.
+    srv.search_skills()
+    assert dict(store.requests[-1].url.params) == {}
+
+
+def test_reading_a_skill_answers_its_entry_with_the_stores_sentence_beside_it(store: FakeStore):
+    assert srv.get_skill("deploy-helper") == {"skill": ENTRY, "how_a_skill_is_got": HOW}
+    sent = store.requests[-1]
+    assert (sent.method, sent.url.path) == ("GET", "/api/store/v1/skills/deploy-helper")
+
+
+def test_the_index_is_read_once_a_session_and_no_store_request_carries_the_token(store: FakeStore):
+    srv.search_skills("deploy")
+    srv.search_skills("release")
+    srv.get_skill("deploy-helper")
+
+    assert [request.url.path for request in store.requests] == [
+        "/api/store/v1/",
+        "/api/store/v1/skills",
+        "/api/store/v1/skills",
+        "/api/store/v1/skills/deploy-helper",
+    ]
+    assert all("Authorization" not in request.headers for request in store.requests)
+
+
+def test_a_refusal_from_the_store_reaches_the_model_in_its_own_words(store: FakeStore):
+    refused, unknown = _model_reads_each([("search_skills", {"price": "cheap"}), ("get_skill", {"slug": "nope"})])
+
+    assert refused[0] and "Sigrix answered 422" in refused[1]
+    assert "price: Input should be 'free' or 'paid'" in refused[1]
+    assert "query.price" not in refused[1]
+    assert unknown[0] and "Sigrix answered 404 — Skill not found." in unknown[1]
+
+
+def test_a_slug_stays_one_segment_of_the_path(store: FakeStore):
+    """Unquoted, a slug could name another of the store's routes, or add a query."""
+
+    with pytest.raises(ToolError, match="Skill not found"):
+        srv.get_skill("../solutions?page=1")
+    assert store.requests[-1].url.raw_path == b"/api/store/v1/skills/..%2Fsolutions%3Fpage%3D1"
+
+    store.requests.clear()
+    for slug in ("", ".", ".."):
+        with pytest.raises(ToolError, match="slug must name one skill"):
+            srv.get_skill(slug)
+    assert store.requests == []
+
+
+def test_a_store_version_the_release_does_not_know_refuses_the_store_tools_and_no_seller_tool(platform: FakePlatform):
+    moved = FakeStore(version="v2")
+    srv.configure(srv._sigrix(), moved.client())
+
+    for name, (is_error, text) in _model_reads(STORE_CALLS).items():
+        assert is_error, name
+        assert "serves store API version 'v2'" in text, (name, text)
+        assert "Upgrade sigrix-mcp" in text, (name, text)
+    assert [request.url.path for request in moved.requests] == ["/api/store/v1/"]
+
+    assert srv.create_draft("prompt", "Deploy helper")["id"] == "p1"
+    assert len(moved.requests) == 1
+
+
+def test_a_seller_api_that_moved_leaves_the_store_tools_working(store: FakeStore):
+    seller = FakePlatform(api_version="2")
+    srv.configure(
+        SigrixClient(base_url="https://sigrix.test", token=TOKEN, transport=httpx.MockTransport(seller.handler)),
+        store.client(),
+    )
+    for name, (is_error, text) in _model_reads(STORE_CALLS).items():
+        assert not is_error, (name, text)
+        assert HOW in text, name
+    assert seller.requests == []
+
+
+def test_a_server_with_no_token_finds_a_skill(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv(TOKEN_ENV, raising=False)
+    fake = FakeStore()
+    srv.configure(SigrixClient.from_env(), fake.client())
+    try:
+        read = _model_reads(STORE_CALLS)
+    finally:
+        srv.configure(None)
+    for name, (is_error, text) in read.items():
+        assert not is_error, (name, text)
+        assert ENTRY["url"] in text, name
+
+
+def test_the_store_tools_say_whose_words_a_result_carries_and_that_no_token_is_needed():
+    tools = {tool.name: tool.description for tool in asyncio.run(srv.server.list_tools())}
+    for name in STORE_CALLS:
+        assert "no token needed" in tools[name], name
+        assert "written by" in tools[name] and "seller" in tools[name], name
+        assert f"`{name}`" in srv.INSTRUCTIONS, name

@@ -8,7 +8,7 @@ body:
         Please read [what does not
         fit](https://github.com/sigrix-io/sigrix-mcp/blob/main/CONTRIBUTING.md#what-does-not)
         first. The scope is narrow on purpose: every tool is one request to one
-        route of the seller API, and a change that widens that will be turned
+        route of the seller API or the public store API, and a change that widens that will be turned
         down however good it is.
   - type: textarea
     id: problem
@@ -24,11 +24,11 @@ body:
     attributes:
       label: Does the route already exist?
       description: >-
-        A new tool that wraps a seller API route that exists is the easy case.
+        A new tool that wraps a seller or store API route that exists is the easy case.
         A tool that needs a route built first starts in the platform's
         repository, not here.
       options:
-        - It wraps a seller API route that already exists
+        - It wraps a seller or store API route that already exists
         - It needs a new route on the platform first
         - It is not about a route — prompts, descriptions, or client config
         - Not sure

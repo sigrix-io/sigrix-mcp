@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "sigrix-mcp"
 version = "0.3.1"
-description = "Publish prompt, persona, skill, MCP server and assistant listings to Sigrix from the AI client you already write in — a thin MCP server over the seller API."
+description = "Find skills on Sigrix, and publish prompt, persona, skill, MCP server and assistant listings to it, from the AI client you already write in — a thin MCP server over the store and seller APIs."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

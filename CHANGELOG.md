@@ -6,6 +6,34 @@ described in `VERSIONING.md`.
 
 ## [Unreleased]
 
+Two new tools and a server that starts without a token, so a MINOR bump under
+`VERSIONING.md`. No existing tool changes its name, arguments, description or
+request, and a server with a token sends what it sent.
+
+### Added
+
+- **`search_skills` and `get_skill`**, which find a skill on Sigrix with no
+  account: a search by the job to be done, category and price, with paging,
+  and one skill's store entry. Each is one GET to the public store API
+  (`/api/store/v1/skills` and `/api/store/v1/skills/{slug}`) and carries no
+  token. They answer the store's structured data as it is, with the store's own
+  sentence on how a skill is got beside it. An entry is not the skill's text.
+- `SUPPORTED_STORE_API_VERSION`, a pin for the store API like the seller API's.
+  The store's index is read once a session, and a version this release does not
+  know refuses the two store tools with an upgrade message. The two pins are
+  independent: neither API's version stops the other's tools.
+
+### Changed
+
+- **The server starts without `SIGRIX_SELLER_TOKEN`**, where it exited with
+  status 2. It says on stderr, at every such start, that the token is not set
+  and how to set it. Every tool is still listed; one that needs the token
+  answers with the same instructions and sends nothing. `list_categories`
+  works without a token, as its description already said. A script that relied
+  on the exit status to notice a missing token has to read stderr instead.
+- The package's description and the server's instructions say that it finds
+  skills as well as publishes listings.
+
 ## [0.3.1] — 2026-12-13
 
 A PATCH release under `VERSIONING.md`: one dependency marker and a README

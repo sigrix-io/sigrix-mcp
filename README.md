@@ -12,25 +12,52 @@
 [![CI](https://github.com/sigrix-io/sigrix-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sigrix-io/sigrix-mcp/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/github/license/sigrix-io/sigrix-mcp)](https://github.com/sigrix-io/sigrix-mcp/blob/main/LICENSE)
 
-Publish prompt, persona, skill, MCP server and assistant listings to [Sigrix](https://sigrix.io) from the AI client you already write in — Claude Code, Claude Desktop, Cursor, VS Code, or any MCP client.
+Find skills on [Sigrix](https://sigrix.io), and publish prompt, persona, skill, MCP server and assistant listings to it, from the AI client you already write in — Claude Code, Claude Desktop, Cursor, VS Code, or any MCP client.
 
-A thin server over Sigrix's seller API. It carries no model calls, no validation of its own and no secret beyond your token. Every submission goes through Sigrix's moderation queue; nothing goes live from here.
+Finding a skill needs no account and no token. Publishing needs a seller API token.
+
+A thin server over Sigrix's public store API and its seller API. It carries no model calls, no validation of its own and no secret beyond your token. Every submission goes through Sigrix's moderation queue; nothing goes live from here.
 
 ## Install
 
 Nothing to install or run by hand: your MCP client runs `uvx sigrix-mcp` itself, from the configuration below, whenever it starts the server. You need [uv](https://docs.astral.sh/uv/), which provides `uvx`, and Python 3.11 or newer.
 
-Run by hand in a terminal, it prints one line to stderr saying it is an MCP server waiting for a client, then waits on stdin for a client's JSON-RPC, as every stdio MCP server does. Ctrl+C quits.
+Run by hand in a terminal, it prints one line to stderr saying it is an MCP server waiting for a client, then waits on stdin for a client's JSON-RPC, as every stdio MCP server does. With no token set, a line before that one says so. Ctrl+C quits.
 
 `pipx install sigrix-mcp` is only for keeping a pinned, installed copy. The `command` in your client's configuration is then `sigrix-mcp`, with no `args`, and the Claude Code line ends `-- sigrix-mcp`.
 
 ## Get a token
+
+Only publishing needs one; to find skills, skip to the next section.
 
 Sign in to Sigrix, open [**Account → Settings**](https://sigrix.io/account/settings#seller-api-token), and create a **Seller API token**. It is shown once. The token can create, edit and submit *your own* drafts for review, and nothing else on your account: it cannot approve or publish, and it opens no other page or API. Revoke or regenerate it from the same card at any time; the old token stops working on the next request.
 
 Give it to the server as `SIGRIX_SELLER_TOKEN`.
 
 ## Configure your client
+
+**With no token**, to find skills, the Claude Code line is:
+
+```sh
+claude mcp add sigrix -- uvx sigrix-mcp
+```
+
+and for Claude Desktop and Cursor, in the files named below:
+
+```json
+{
+  "mcpServers": {
+    "sigrix": {
+      "command": "uvx",
+      "args": ["sigrix-mcp"]
+    }
+  }
+}
+```
+
+For VS Code, leave the `env` line out of its block below. The server says on stderr that it has no token, and a tool that needs one answers how to set it.
+
+**With a token**, to publish as well:
 
 **Claude Code**
 
@@ -80,7 +107,9 @@ Tools:
 
 | Tool | What it is |
 | --- | --- |
-| `list_categories` | The category slugs Sigrix accepts, with a sentence each. |
+| `search_skills` | The store's skills, by the job to be done, category and price, a page at a time. No token. |
+| `get_skill` | One skill's store entry. No token. |
+| `list_categories` | The category slugs Sigrix accepts, with a sentence each. No token. |
 | `list_my_listings` | Your listings, any status, newest first. |
 | `get_listing` | One listing, as the web editor loads it. |
 | `create_draft` | A new private draft. |
@@ -90,15 +119,17 @@ Tools:
 | `import_skill_md` | A SKILL.md on disk becomes a draft skill. |
 | `export_skill_md` | A draft skill back as SKILL.md. |
 
+A skill's entry is what the store lists about it (summary, category, price, seller, the tools it asks for), not its text. Its `url` is the skill's page, and each answer carries the store's own sentence on how a skill is got. Names, summaries and the rest of a listing's text are its seller's words.
+
 Prompts: `draft_prompt_listing`, `draft_persona_listing`, `draft_skill_listing`, `draft_mcp_server_listing`, `draft_assistant_listing` — the brief a good listing of each type is written to. Give one an idea and it drafts, checks and asks you before submitting.
 
 Every tool that takes an `item_type` takes one of `prompt`, `persona`, `skill`, `mcp_server` and `assistant`: the types Sigrix lets every seller list. Crews, agents and workforces are built in Sigrix's own editors, which record the test run each needs before review.
 
-The server pins the seller API version it was written against and refuses to run against a platform that serves another one; upgrade when it tells you to.
+The server pins the version of each API it was written against, and the tools on an API refuse to run against a platform that serves another version of it; upgrade when they tell you to. The two are checked apart, so a change to one leaves the other's tools working.
 
 ## What it does not do
 
-It does not publish anything. A submitted listing is `pending_review` until a moderator approves it, and you can keep editing it in the web wizard at the `edit_url` every tool returns. It does not read your purchases or anyone else's listings, and it never sends your token anywhere but the `Authorization` header of requests to the base URL you configured.
+It does not publish anything. A submitted listing is `pending_review` until a moderator approves it, and you can keep editing it in the web wizard at the `edit_url` every tool returns. It does not read your purchases, and of anyone else's listings it reads only what the public store shows of a skill. It adds no skill to an account. It never sends your token anywhere but the `Authorization` header of seller API requests to the base URL you configured; requests to the store carry no token.
 
 It uploads no file but a SKILL.md. A paid MCP server is one Sigrix delivers, so its package goes up from the listing's web form (or your CI), and each document an assistant asks its buyer for needs a sample, uploaded in its web wizard; `check_draft` says when either is what is left.
 
@@ -114,7 +145,7 @@ uv then never compiles `cryptography` and picks a release with a wheel for your 
 
 ## Where it fits
 
-sigrix-mcp is one of the open-source projects [Sigrix](https://sigrix.io) publishes, and a seller's way in: a draft goes from your editor through the seller API into the review queue. Every project Sigrix publishes, and a map of how they connect: [sigrix.io/open-source](https://sigrix.io/open-source).
+sigrix-mcp is one of the open-source projects [Sigrix](https://sigrix.io) publishes. It is an agent's way to find a skill, and a seller's way in: a draft goes from your editor through the seller API into the review queue. Every project Sigrix publishes, and a map of how they connect: [sigrix.io/open-source](https://sigrix.io/open-source).
 
 ## Development
 

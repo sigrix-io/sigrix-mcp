@@ -81,23 +81,36 @@ def test_the_hint_goes_to_a_terminal_on_stderr_and_a_client_sees_nothing(
     assert serving == ["stdio"]
 
 
-def test_a_missing_token_is_the_only_thing_said(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], serving: list[str]
+@pytest.mark.parametrize("value", [None, "", "  "], ids=["unset", "empty", "blank"])
+@pytest.mark.parametrize(
+    ("stdin", "hint"),
+    [(_Terminal(), entry.STARTUP_HINT + "\n"), (io.StringIO(), "")],
+    ids=["terminal", "pipe"],
+)
+def test_without_a_token_the_server_says_so_on_stderr_and_serves(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    serving: list[str],
+    value: str | None,
+    stdin: io.StringIO,
+    hint: str,
 ) -> None:
-    """The hint says the server is waiting; without a token it exits instead."""
+    """An agent with no account connects; a seller who mistyped the variable is still told, client or terminal."""
 
-    monkeypatch.delenv(TOKEN_ENV, raising=False)
-    monkeypatch.setattr("sys.stdin", _Terminal())
+    if value is None:
+        monkeypatch.delenv(TOKEN_ENV, raising=False)
+    else:
+        monkeypatch.setenv(TOKEN_ENV, value)
+    monkeypatch.setattr("sys.stdin", stdin)
 
-    with pytest.raises(SystemExit) as exited:
+    with pytest.raises(_Served):
         entry.main()
 
-    assert exited.value.code == 2
     out, err = capsys.readouterr()
     assert out == ""
-    assert err.count("\n") == 1 and TOKEN_ENV in err, err
-    assert entry.STARTUP_HINT not in err
-    assert serving == []
+    assert err == entry.NO_TOKEN_NOTICE + "\n" + hint
+    assert f"{TOKEN_ENV} is not set" in entry.NO_TOKEN_NOTICE
+    assert serving == ["stdio"]
 
 
 def _anchor(heading: str) -> str:
@@ -150,6 +163,24 @@ def _read_waiting(fd: int) -> bytes:
             break
         data += chunk
     return data
+
+
+def test_the_running_server_answers_a_client_with_no_token() -> None:
+    """The process itself: one line on stderr, then an ``initialize`` answered over the pipe."""
+
+    env = {name: value for name, value in os.environ.items() if name != TOKEN_ENV}
+    proc = subprocess.run(  # noqa: S603 - this interpreter, this package
+        [sys.executable, "-m", "sigrix_mcp"],
+        input=json.dumps(INITIALIZE) + "\n",
+        capture_output=True,
+        text=True,
+        env={**env, "SIGRIX_BASE_URL": "https://sigrix.test"},
+        timeout=DEADLINE,
+    )
+
+    assert json.loads(proc.stdout)["result"]["serverInfo"]["name"] == "sigrix"
+    assert proc.stderr == entry.NO_TOKEN_NOTICE + "\n"
+    assert proc.returncode == 0
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
