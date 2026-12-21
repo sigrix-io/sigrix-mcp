@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -25,8 +25,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "mcp>=2.0,<3",
-    "httpx>=0.27",
+    "mcp>=2.3.0,<3",
+    "httpx>=0.29.0",
     # Not a dependency of ours: mcp -> pyjwt[crypto] -> cryptography, which
     # nothing in that chain caps. cryptography 49.0.0 and every release since
     # ship macOS wheels for Apple Silicon only, so on an Intel Mac (or an Intel
@@ -35,12 +35,12 @@ dependencies = [
     # with a universal2 wheel. The marker holds Intel Macs there and changes
     # nothing anywhere else. Drop it when cryptography ships an x86_64 macOS
     # wheel again. sigrix-io/sigrix-mcp#23; tests/test_install_markers.py.
-    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography<52; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8",
+    "pytest>=9.2.0",
     # ruff and mypy are pinned exactly, and the CI jobs install them from here
     # rather than naming a version of their own. A floating checker turns an
     # unrelated release into a red build on a commit that changed nothing, and
@@ -48,8 +48,8 @@ dev = [
     # Dependabot's pip ecosystem reads this file and cannot see a `pip install`
     # inside a workflow, so its bump would move one of them and leave
     # contributors running a different formatter from CI.
-    "ruff==0.17.6",
-    "mypy==2.4.1",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
 ]
 
 [project.scripts]
