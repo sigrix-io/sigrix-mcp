@@ -72,7 +72,7 @@ The old token stops working on the next request.
 
 | Version | Status |
 |---|---|
-| 0.2.x | Pre-release — supported |
+| 0.4.x | Pre-release — supported |
 
 This package is pre-1.0 and [VERSIONING.md](VERSIONING.md) says what that
 means. There is no back-porting, because there is nothing to back-port to: a

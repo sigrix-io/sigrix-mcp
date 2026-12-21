@@ -6,8 +6,10 @@ described in `VERSIONING.md`.
 
 ## [Unreleased]
 
-Two new tools and a server that starts without a token, so a MINOR bump under
-`VERSIONING.md`. No existing tool changes its name, arguments or description. An
+## [0.4.0] — 2026-12-21
+
+A MINOR release under `VERSIONING.md`: two new tools, and a server that starts
+without a token. No existing tool changes its name, arguments or description. An
 `item_id` that is not a plain id is now refused before anything is sent; every
 id the platform issues is sent as before.
 
