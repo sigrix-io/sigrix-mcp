@@ -16,7 +16,8 @@ its name, arguments, description or requests.
 - **`add_free_skill`**, which adds a free skill to the user's Sigrix library.
   The user approves once, on the site, by typing a code the tool answers with;
   a later call adds the skill. While an approval is pending, a call checks for
-  it once and waits at most ten seconds. It adds free skills only, cannot buy,
+  it once and waits at most ten seconds before it does; the request itself comes
+  on top, under the package's usual timeout. It adds free skills only, cannot buy,
   and installs nothing: the site's own text on installing is relayed as it is.
   It needs no seller token and never sends one.
 
@@ -28,7 +29,8 @@ its name, arguments, description or requests.
 ### Security
 
 - The server now keeps a second secret: the token of the sign-in the user
-  approved, in a file only they can read, in their own configuration folder.
+  approved, in a file with owner-only permissions in their own configuration
+  folder.
   `SECURITY.md` says why it is a file, what that does not protect against, and
   how to end it.
 

@@ -39,14 +39,19 @@ lost at every restart, so the user would approve again each time and soon fill
 the five signed-in agents an account may have. The file is created readable by
 its owner only and moved into place whole. That mode means nothing on Windows,
 where the file has the permissions of the user's own local application data
-folder. The limits: the token is not encrypted, so any program running as the
+folder. On Linux and macOS, a folder or file that belongs to another user, or
+that others can write to, is refused rather than used; the folders above it are
+not checked. The limits: the token is not encrypted, so any program running as the
 user can read it, as can an administrator or a backup of that folder; and every
 MCP client that runs this server as that user shares the one sign-in, under the
 name of the client that asked for it. What a stolen token can do is add free
 skills to the user's library, ten a day, with an email to the user for each,
 for at most 90 days. It is sent only to the site it came from, is never logged
 and is never in an answer or an error, and the file is deleted when the site
-refuses the token. To end it, sign the agent out on the
+refuses the token. If it cannot be deleted, such as in a read-only folder, the
+user is told which file to delete, and the running server does not send that
+token again. A process killed while it saves a token can leave a temporary file
+with the same permissions beside it; a later sign-in removes it. To end it, sign the agent out on the
 [Plugins page](https://sigrix.io/account/plugins); deleting the file alone
 leaves the token valid. The device code, which the token is collected with, is
 kept in memory only and never shown; the code the user types is a different one.
