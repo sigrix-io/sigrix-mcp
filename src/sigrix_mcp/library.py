@@ -22,6 +22,7 @@ import html
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -36,7 +37,7 @@ from urllib.parse import quote, quote_plus
 
 import httpx
 
-from .client import SigrixApiError, SigrixConfigError, SigrixError, _base_url_from_env, _PlatformClient
+from .client import NOT_READABLE, SigrixApiError, SigrixConfigError, SigrixError, _base_url_from_env, _PlatformClient
 
 CLIENT_ID = "sigrix-agent"
 SCOPE = "library:add_free"
@@ -48,8 +49,9 @@ CODE_ENDPOINT = "/api/device/code"
 TOKEN_ENDPOINT = "/api/device/token"  # noqa: S105 - a route, not a value
 
 #: The longest one call waits, in seconds, for another call's turn and its own
-#: together. The request it then sends comes on top, under the client's timeout. The site names the pause between two checks (`interval`, usually a
-#: few seconds); a call whose turn is further off than this answers at once.
+#: together. The request it then sends comes on top, under the client's timeout.
+#: The site names the pause between two checks (`interval`, usually a few
+#: seconds); a call whose turn is further off than this answers at once.
 MAX_WAIT = 10.0
 
 #: RFC 8628's own numbers, for an answer that leaves them out.
@@ -92,24 +94,30 @@ APPROVAL_DENIED = (
     "The sign-in was not approved, so nothing was added.{site_says} Calling this tool again starts a new sign-in."
 )
 APPROVAL_EXPIRED = "The code ran out before the sign-in was finished, so nothing was added. Calling this tool again starts a new sign-in."
+#: The code still works on the site, but no check may be made before it stops: what it would collect is out of reach.
+SIGN_IN_STOPPED = (
+    "Sigrix asked for a pause longer than this code has left, so this sign-in cannot be finished and nothing was "
+    "added. The code {code} is of no more use, and the user should not type it. Calling this tool again after {wait} "
+    "starts a new sign-in."
+)
 SIGNED_OUT = (
     "Sigrix no longer accepts this agent's sign-in: the user signed it out, or it ran out. Nothing was added, and "
-    "the saved sign-in was removed. Calling this tool again starts a new sign-in."
+    "the sign-in was removed from this computer. Calling this tool again starts a new sign-in."
 )
 SIGNED_OUT_NOT_REMOVED = (
     "Sigrix no longer accepts this agent's sign-in: the user signed it out, or it ran out. Nothing was added. The "
-    "saved sign-in could not be removed ({reason}); the user can delete the file {path}. Calling this tool again "
-    "starts a new sign-in."
+    "saved sign-in could not be removed ({reason}). Once the user has deleted the file {path}, or made it and its "
+    "folder writable, calling this tool again starts a new sign-in."
 )
 STILL_OPEN = "The sign-in is still open; call this tool again later."
 NOT_THE_SITES = f"The answer to the check was not one Sigrix gives, so nothing was added. {STILL_OPEN}"
 PAUSED = (
     "Sigrix asked for a pause before another sign-in is started, so none was. Nothing was added. Try again in {wait}."
 )
-NOT_PRIVATE = (
-    "Nothing was added: {path}, where the sign-in is kept, belongs to another user of this computer, can be written "
-    "by others, or is not a plain file. Only the user should own it and be able to write to it."
-)
+NOT_PRIVATE = "Nothing was added, because of {path}, where the sign-in is kept: {why}"
+NOT_THE_USERS = "it belongs to another user of this computer. The user has to own it."
+OTHERS_CAN_WRITE = "other users of this computer can write to it. The user can put that right with `chmod go-w {path}`."
+NOT_A_FILE = "it is not a plain file. The user has to remove it."
 ADDED = (
     "The skill was added to the user's Sigrix library. It is not installed: `install` is the site's own text on "
     "what the user does next."
@@ -118,17 +126,24 @@ ALREADY_HELD = (
     "The skill was already in the user's Sigrix library, so nothing changed. `install` is the site's own text on "
     "how the user installs it."
 )
+ADDED_BARE = "The skill was added to the user's Sigrix library. It is not installed."
+ALREADY_HELD_BARE = "The skill was already in the user's Sigrix library, so nothing changed."
+NO_INSTALL = " The answer had no text on installing it."
 LEFT_OUT = (
-    " Parts of the site's answer left out here, because they were not short plain text: {count}. The skill's page has "
-    "the install steps."
+    " Parts of the site's answer left out here, because they were not short plain text or an address on Sigrix: "
+    "{count}. The skill's page has the install steps."
 )
-PAID = "An agent cannot buy a skill. The user can buy it on its page"
+PAID = "An agent cannot buy a skill. The user can buy it on its page: {page}"
+PAID_BARE = "This skill is paid, and an agent cannot buy it. The user can buy it on its page on Sigrix."
 BUSY = "Another call is still working on the sign-in. Nothing was added; call this tool again."
 NOT_SAVED = (
-    "The user approved, but the sign-in could not be saved to {path} ({reason}), so nothing was added. The user can "
-    "sign this agent out on the Plugins page of their Sigrix account. Calling this tool again starts a new sign-in."
+    "The sign-in could not be saved to {path} ({reason}). It works until this server stops; after that the user has "
+    "to approve again."
 )
-CANNOT_SAVE = "A sign-in could not be saved to {path} ({reason}), so none was started and nothing was added."
+CANNOT_SAVE = (
+    "A sign-in could not be saved to {path} ({reason}), so none was started and nothing was added. One can start once "
+    "this server can create and replace that file in the folder {folder}."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -165,8 +180,11 @@ def _check_private(status: os.stat_result, path: Path) -> None:
     """Refuse what another user could have put there: they would get the skills, or choose whose token is used."""
     if sys.platform == "win32":  # Its permissions are not in the mode; the folder's own apply.
         return
-    if status.st_uid != os.geteuid() or status.st_mode & 0o022:
-        raise SigrixError(NOT_PRIVATE.format(path=path))
+    if status.st_uid != os.geteuid():
+        raise SigrixError(NOT_PRIVATE.format(path=path, why=NOT_THE_USERS))
+    if status.st_mode & 0o022:
+        why = OTHERS_CAN_WRITE.format(path=shlex.quote(str(path)))
+        raise SigrixError(NOT_PRIVATE.format(path=path, why=why))
 
 
 #: A temporary file older than this, in seconds, was left by a process that was killed.
@@ -212,7 +230,7 @@ class SignInFile:
         try:
             status = os.fstat(descriptor)
             if not stat.S_ISREG(status.st_mode):
-                raise SigrixError(NOT_PRIVATE.format(path=path))
+                raise SigrixError(NOT_PRIVATE.format(path=path, why=NOT_A_FILE))
             _check_private(status, path)
         except BaseException:
             os.close(descriptor)
@@ -253,6 +271,9 @@ class SignInFile:
     def check_writable(self) -> None:
         """Raise ``OSError`` now, rather than after the user approved a token handed over only once."""
         os.unlink(self._write_beside(""))
+        # A file there with no token to use is in the way: one that cannot go now could not be replaced later.
+        if self.path.exists() and self.read() is None:
+            self.path.unlink()
 
     def write(self, token: str) -> None:
         name = self._write_beside(json.dumps({"origin": self._origin, "access_token": token}))
@@ -285,10 +306,10 @@ class SignInFile:
 # ---------------------------------------------------------------------------
 
 #: A scheme, a dot between a character and two letters (``evil.com``, not ``v1.2``),
-#: four numbers with dots, or a port.
+#: four numbers with dots, or a port. ``Node.js`` is a name: there is no such domain.
 #: The second dot is the ideographic full stop, which a browser reads as one.
 _LOOKS_LIKE_AN_ADDRESS = re.compile(
-    r"://|www[.\u3002]|\w[.\u3002][^\W\d_]{2}|\d+(?:[.\u3002]\d+){3}|\w:\d", re.IGNORECASE
+    r"://|www[.\u3002]|\w[.\u3002](?!js\b)[^\W\d_]{2}|\d+(?:[.\u3002]\d+){3}|\w:\d", re.IGNORECASE
 )
 
 
@@ -334,7 +355,8 @@ class _Relayed:
     is another command.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, own: Callable[[Any], httpx.URL | None]) -> None:
+        self._own = own
         self.left_out = 0
 
     def _unless_bad(self, value: Any, good: bool) -> Any:
@@ -343,8 +365,13 @@ class _Relayed:
         self.left_out += 1
         return None
 
-    def line(self, value: Any, limit: int = MAX_LINE) -> Any:
-        return self._unless_bad(value, _is_line(value, limit))
+    def name(self, value: Any) -> Any:
+        return self._unless_bad(value, _is_line(value, MAX_NAME))
+
+    def address(self, value: Any) -> Any:
+        """The user may open it, so it has to be on the site."""
+        url = self._own(value)
+        return str(url) if url else self._unless_bad(value, False)
 
     def lines(self, value: Any) -> Any:
         return self._unless_bad(value, _are_lines(value))
@@ -373,7 +400,7 @@ class _Relayed:
         install = {
             "message": self.message(given.get("message")),
             "commands": self.lines(given.get("commands")),
-            "setup_url": self.line(given.get("setup_url")),
+            "setup_url": self.address(given.get("setup_url")),
         }
         apps = given.get("apps")
         if isinstance(apps, list):
@@ -467,6 +494,8 @@ class SigrixLibraryClient(_PlatformClient):
         self._sleep = sleep
         self._pending: _Pending | None = None
         self._endpoints: tuple[str | httpx.URL, str | httpx.URL] = (CODE_ENDPOINT, TOKEN_ENDPOINT)
+        #: A token that could not be saved, and the sentence that says so. It lasts as long as this process.
+        self._unsaved: tuple[str, str] | None = None
         #: When the site takes another request for a code, after it asked for a pause.
         self._next_start = 0.0
         #: Held through a sign-in step. Tools run in threads, and a client may call several at once.
@@ -488,7 +517,12 @@ class SigrixLibraryClient(_PlatformClient):
         A proxy's error page can quote the request it refused, and that page is
         relayed to the model.
         """
-        response = self._send("POST", path, auth=_own_authorization, **kwargs)
+        try:
+            response = self._send("POST", path, auth=_own_authorization, **kwargs)
+        except SigrixError:
+            raise
+        except Exception:  # Whatever it is, its text or its traceback may quote the request.
+            raise SigrixError(NOT_READABLE) from None
         body: Any
         try:
             body = json.loads(response.text)
@@ -503,15 +537,16 @@ class SigrixLibraryClient(_PlatformClient):
                 body = ""
         return _Reply(response.status_code, body, _seconds(response.headers.get("Retry-After")))
 
-    def _refused(self, reply: _Reply, *more: str) -> SigrixApiError:
-        """The site's own words, then ``more``, then how long it asked to be left alone."""
+    def _refused(self, reply: _Reply, *more: str, pause: float | None = None) -> SigrixApiError:
+        """The site's own words, then ``more``, then how long to wait: ``pause`` if given, or what the site asked."""
         error = self._refusal(reply.status, reply.body)
         if reply.fields.get("error"):  # OAuth's shape
             error.code = str(reply.fields["error"])
             error.message = str(reply.fields.get("error_description") or error.message)
-        said = [error.message, *more]
-        if reply.retry_after:
-            said.append(f"Try again in {_in_words(reply.retry_after)}.")
+        said = [error.message, *(sentence for sentence in more if sentence)]
+        wait = reply.retry_after if pause is None else pause
+        if wait:
+            said.append(f"Try again in {_in_words(wait)}.")
         error.message = " ".join(said)
         return error
 
@@ -519,7 +554,7 @@ class SigrixLibraryClient(_PlatformClient):
 
     def add_free(self, skill_id: str, client_name: str | None = None) -> dict[str, Any]:
         """Add the skill, or answer what the user has to do first. ``skill_id`` is one plain segment."""
-        token = self.sign_in_file.read()
+        token = self._token()
         if token is None:
             step = self._sign_in(client_name)
             if isinstance(step, dict):
@@ -527,12 +562,19 @@ class SigrixLibraryClient(_PlatformClient):
             token = step
         return self._add(skill_id, token)
 
+    def _token(self) -> str | None:
+        return self._unsaved[0] if self._unsaved else self.sign_in_file.read()
+
     def _add(self, skill_id: str, token: str) -> dict[str, Any]:
+        unsaved = self._unsaved
+        not_saved = unsaved[1] if unsaved and unsaved[0] == token else ""
         reply = self._ask(f"/api/library/skill/{skill_id}", secret=token, headers={"Authorization": f"Bearer {token}"})
         # The site puts `agent_sign_in` into every 401 of its own. One without it came
         # from something in front of the site, and says nothing about the token.
         if reply.status == 401 and "agent_sign_in" in reply.detail:
             self._learn_endpoints(reply.detail.get("agent_sign_in"))
+            if not_saved:
+                self._unsaved = None
             try:
                 self.sign_in_file.forget(token)
             except OSError as exc:
@@ -540,25 +582,31 @@ class SigrixLibraryClient(_PlatformClient):
                 return {"status": "signed_out", "message": message}
             return {"status": "signed_out", "message": SIGNED_OUT}
         if reply.status == 402:
-            page = _shown(reply.detail.get("page"))
-            raise self._refused(reply, f"{PAID}: {page}" if page else f"{PAID}.")
+            page = self._own(reply.detail.get("page"))
+            raise self._refused(reply, PAID.format(page=page) if page else PAID_BARE, not_saved)
         if not 200 <= reply.status < 300:
-            raise self._refused(reply)
+            raise self._refused(reply, not_saved)
         added = reply.fields.get("added")
         if not isinstance(added, bool):
             raise SigrixError("Sigrix's answer does not say whether the skill was added. Calling again is safe.")
         skill = reply.fields.get("skill")
         skill = skill if isinstance(skill, dict) else {}
-        relayed = _Relayed()
-        shown = {
-            "skill": {"name": relayed.line(skill.get("name"), MAX_NAME), "page": relayed.line(skill.get("page"))},
-            "install": relayed.install(reply.fields.get("install")),
-        }
-        left_out = LEFT_OUT.format(count=relayed.left_out) if relayed.left_out else ""
+        relayed = _Relayed(self._own)
+        name, page = relayed.name(skill.get("name")), relayed.address(skill.get("page"))
+        install = relayed.install(reply.fields.get("install"))
+        if any(install.values()):
+            message = ADDED if added else ALREADY_HELD
+        else:
+            message = (ADDED_BARE if added else ALREADY_HELD_BARE) + ("" if relayed.left_out else NO_INSTALL)
+        if relayed.left_out:
+            message += LEFT_OUT.format(count=relayed.left_out)
+        if not_saved:
+            message += f" {not_saved}"
         return {
             "status": "added" if added else "already_in_library",
-            "message": (ADDED if added else ALREADY_HELD) + left_out,
-            **shown,
+            "message": message,
+            "skill": {"name": name, "page": page},
+            "install": install,
         }
 
     # -- the sign-in -----------------------------------------------------------
@@ -576,9 +624,15 @@ class SigrixLibraryClient(_PlatformClient):
             self._endpoints = (code, token)
 
     def _own(self, address: Any) -> httpx.URL | None:
+        """``address`` if it is on the configured site: the one rule for every address used or shown.
+
+        One printable line with no space, so that a sentence cannot follow it, and no user name.
+        """
+        if not _is_line(address, MAX_LINE) or " " in address:
+            return None
         try:
             url = httpx.URL(address)
-        except (httpx.InvalidURL, TypeError):
+        except httpx.InvalidURL:
             return None
         return url if not url.userinfo and self._origin(url) == self._origin(self._http.base_url) else None
 
@@ -589,7 +643,7 @@ class SigrixLibraryClient(_PlatformClient):
             raise SigrixError(BUSY)
         try:
             # Another call, or another client, may have finished it meanwhile.
-            token = self.sign_in_file.read()
+            token = self._token()
             if token is not None:
                 self._pending = None
                 return token
@@ -606,29 +660,31 @@ class SigrixLibraryClient(_PlatformClient):
         try:
             self.sign_in_file.check_writable()
         except OSError as exc:
-            raise SigrixError(CANNOT_SAVE.format(path=self.sign_in_file.path, reason=exc.strerror)) from exc
+            path = self.sign_in_file.path
+            raise SigrixError(CANNOT_SAVE.format(path=path, folder=path.parent, reason=exc.strerror)) from exc
         reply = self._ask(
             self._endpoints[0],
             data={"client_id": CLIENT_ID, "scope": SCOPE, "device_name": device_name(client_name)},
         )
         if not 200 <= reply.status < 300:
-            self._next_start = self._clock() + min(reply.retry_after or 0.0, MAX_PAUSE)
-            raise self._refused(reply)
+            pause = min(reply.retry_after or 0.0, MAX_PAUSE)
+            self._next_start = self._clock() + pause
+            raise self._refused(reply, pause=pause)
         device_code, user_code = reply.fields.get("device_code"), _shown(reply.fields.get("user_code"))
         # The user signs in there, so it is held to the site as the endpoints are.
         page = self._own(reply.fields.get("verification_uri"))
-        if not (isinstance(device_code, str) and device_code and _USER_CODE.fullmatch(user_code) and page):
+        interval = _seconds(reply.fields.get("interval")) or DEFAULT_INTERVAL
+        expires_in = _seconds(reply.fields.get("expires_in"))
+        lasts = expires_in or DEFAULT_LIFETIME
+        usable = isinstance(device_code, str) and device_code and _USER_CODE.fullmatch(user_code) and interval < lasts
+        if not usable or not page:
             raise SigrixError(
                 "Sigrix answered the sign-in without a usable code, or without an address on its own site to type "
                 "it at, so none was started."
             )
         address = str(page)
-        interval = _seconds(reply.fields.get("interval")) or DEFAULT_INTERVAL
-        expires_in = _seconds(reply.fields.get("expires_in"))
         now = self._clock()
-        self._pending = _Pending(
-            device_code, user_code, address, interval, now + interval, now + (expires_in or DEFAULT_LIFETIME)
-        )
+        self._pending = _Pending(str(device_code), user_code, address, interval, now + interval, now + lasts)
         lifetime = f" The code works for {_in_words(expires_in)}." if expires_in else ""
         return {
             "status": "approval_needed",
@@ -637,11 +693,23 @@ class SigrixLibraryClient(_PlatformClient):
             "user_code": user_code,
         }
 
-    def _still_pending(self, pending: _Pending) -> dict[str, Any]:
-        """What the user has to do, unless the code will be dead at the next check: then it is of no more use."""
-        if max(pending.next_check, self._clock()) >= pending.expires_at:
-            self._pending = None
+    def _ended(self, pending: _Pending) -> dict[str, Any] | None:
+        """End the sign-in when no check can be made in the code's life, and say which it is: over, or too short."""
+        now = self._clock()
+        if max(pending.next_check, now) < pending.expires_at:
+            return None
+        self._pending = None
+        if now >= pending.expires_at:
             return {"status": "approval_expired", "message": APPROVAL_EXPIRED}
+        self._next_start = pending.next_check
+        wait = _in_words(pending.next_check - now)
+        return {"status": "approval_stopped", "message": SIGN_IN_STOPPED.format(code=pending.user_code, wait=wait)}
+
+    def _still_pending(self, pending: _Pending) -> dict[str, Any]:
+        """What the user has to do, or that it is of no more use."""
+        ended = self._ended(pending)
+        if ended:
+            return ended
         wait = pending.next_check - self._clock()
         later = f", no sooner than {_in_words(wait)} from now" if wait > MAX_WAIT else ""
         return {
@@ -659,7 +727,7 @@ class SigrixLibraryClient(_PlatformClient):
         if pending.next_check > now:
             self._sleep(pending.next_check - now)
             # Another client may have finished its own sign-in meanwhile, and a second one takes a second place.
-            token = self.sign_in_file.read()
+            token = self._token()
             if token is not None:
                 self._pending = None
                 return token
@@ -670,7 +738,7 @@ class SigrixLibraryClient(_PlatformClient):
             secret=pending.device_code,
             data={"grant_type": GRANT_TYPE, "device_code": pending.device_code, "client_id": CLIENT_ID},
         )
-        error = reply.fields.get("error")
+        error, pause = reply.fields.get("error"), min(reply.retry_after or 0.0, MAX_PAUSE)
         if 200 <= reply.status < 300:
             token = reply.fields.get("access_token")
             if not _sendable(token):
@@ -681,11 +749,12 @@ class SigrixLibraryClient(_PlatformClient):
             return self._still_pending(pending)
         if error == "slow_down" or reply.status == 429:
             pending.interval += SLOW_DOWN_STEP
-            pause = min(reply.retry_after or 0.0, MAX_PAUSE)
             pending.next_check = self._clock() + max(pending.interval, pause)
             return self._still_pending(pending)
         if not (400 <= reply.status < 500 and isinstance(error, str) and error in FINAL_ERRORS):
-            raise self._refused(reply, STILL_OPEN)
+            pending.next_check = max(pending.next_check, self._clock() + pause)
+            ended = self._ended(pending)
+            raise self._refused(reply, ended["message"] if ended else STILL_OPEN, pause=0.0 if ended else pause)
         self._pending = None
         if error == "access_denied":
             said = _shown(reply.fields.get("error_description")).strip()
@@ -693,13 +762,15 @@ class SigrixLibraryClient(_PlatformClient):
             return {"status": "approval_denied", "message": APPROVAL_DENIED.format(site_says=site_says)}
         if error == "expired_token":
             return {"status": "approval_expired", "message": APPROVAL_EXPIRED}
-        raise self._refused(reply, "Calling this tool again starts a new sign-in.")
+        raise self._refused(reply, "Calling this tool again starts a new sign-in.", pause=0.0)
 
     def _keep(self, token: str) -> str:
+        """Save ``token``, or hold it for this process: it is handed over once, and the user has approved it."""
         try:
             self.sign_in_file.write(token)
-        except OSError as exc:
-            raise SigrixError(NOT_SAVED.format(path=self.sign_in_file.path, reason=exc.strerror)) from exc
+        except (OSError, SigrixError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) else "its folder is not the user's alone"
+            self._unsaved = (token, NOT_SAVED.format(path=self.sign_in_file.path, reason=reason))
         return token
 
 

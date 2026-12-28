@@ -23,12 +23,12 @@ from __future__ import annotations
 import functools
 import json
 import re
+import threading
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
-import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -188,11 +188,16 @@ def _store() -> SigrixStoreClient:
     return _store_client
 
 
+#: Calls made together have to share one client: it holds the one pending sign-in.
+_building_library = threading.Lock()
+
+
 def _library() -> SigrixLibraryClient:
     global _library_client
-    if _library_client is None:
-        _library_client = SigrixLibraryClient.from_env()
-    return _library_client
+    with _building_library:
+        if _library_client is None:
+            _library_client = SigrixLibraryClient.from_env()
+        return _library_client
 
 
 def _check_type(item_type: str) -> str:
@@ -205,8 +210,8 @@ def _check_type(item_type: str) -> str:
 #: The failures a tool expects and the model should read: the platform refusing
 #: (`SigrixError` carries its own words, a missing token's included), an argument this side refuses
 #: (`ValueError`), a file that cannot be read or written (`OSError`), and a
-#: platform that cannot be reached (`httpx.HTTPError`).
-_ANTICIPATED_FAILURES: tuple[type[Exception], ...] = (SigrixError, ValueError, OSError, httpx.HTTPError)
+#: platform that cannot be reached (`SigrixError` again, never the HTTP library's own text).
+_ANTICIPATED_FAILURES: tuple[type[Exception], ...] = (SigrixError, ValueError, OSError)
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")

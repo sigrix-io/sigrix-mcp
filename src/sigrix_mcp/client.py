@@ -22,6 +22,7 @@ that could drift from the rule.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -49,6 +50,19 @@ TOKEN_MALFORMED = (
 #: How much of an error body that is not the platform's JSON is relayed. A
 #: proxy's HTML page says what it has to in its first lines.
 MAX_RELAYED_TEXT = 500
+
+
+#: What the model reads when the HTTP library fails. Never the library's own
+#: text: it quotes a header it cannot send, and an answer it cannot read, which
+#: may quote the request's ``Authorization`` back.
+NOT_SENT = "The request could not be sent: the HTTP library refused to build it."
+TIMED_OUT = "Sigrix did not answer in time."
+NOT_REACHED = "The connection to Sigrix failed."
+NOT_READABLE = "The answer to the request could not be read: it was not valid HTTP."
+
+# For the same reason: httpx logs an answer's status line at INFO, and httpcore its headers at DEBUG.
+for _library_log in ("httpx", "httpcore"):
+    logging.getLogger(_library_log).setLevel(logging.WARNING)
 
 
 class SigrixError(RuntimeError):
@@ -163,9 +177,14 @@ class _PlatformClient:
     def _send(self, method: str, path: str | httpx.URL, **kwargs: Any) -> httpx.Response:
         try:
             return self._http.request(method, path, **kwargs)
-        except httpx.LocalProtocolError:
-            # Its text quotes the header it refused, and one header is the token.
-            raise SigrixError("The request could not be sent: the HTTP library refused to build it.") from None
+        except (httpx.LocalProtocolError, httpx.UnsupportedProtocol, httpx.InvalidURL):
+            raise SigrixError(NOT_SENT) from None
+        except httpx.TimeoutException:
+            raise SigrixError(TIMED_OUT) from None
+        except (httpx.NetworkError, httpx.ProxyError, OSError):
+            raise SigrixError(NOT_REACHED) from None
+        except (httpx.HTTPError, httpx.StreamError, ValueError):
+            raise SigrixError(NOT_READABLE) from None
 
     def _request_json(
         self, method: str, path: str, *, json: Any = None, params: dict[str, Any] | None = None

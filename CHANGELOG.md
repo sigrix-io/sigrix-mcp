@@ -25,9 +25,16 @@ its name, arguments, description or requests.
 
 - The server's instructions, the package's description and the line printed at a
   start without a seller token say that adding a free skill works too.
+- When the HTTP library fails, a tool answers with this package's own sentence:
+  a timeout, a failed connection, or an answer that is not valid HTTP. The
+  library's line for each request is no longer printed to stderr.
 
 ### Security
 
+- A malformed answer, or a status line, that quoted the request's
+  `Authorization` header back put the seller token in front of the model or on
+  stderr, through the HTTP library's error text and log. Neither is relayed or
+  printed now.
 - The server now keeps a second secret: the token of the sign-in the user
   approved, in a file with owner-only permissions in their own configuration
   folder.

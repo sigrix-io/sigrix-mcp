@@ -49,8 +49,10 @@ skills to the user's library, ten a day, with an email to the user for each,
 for at most 90 days. It is sent only to the site it came from, is never logged
 and is never in an answer or an error, and the file is deleted when the site
 refuses the token. If it cannot be deleted, such as in a read-only folder, the
-user is told which file to delete, and the running server does not send that
-token again. A process killed while it saves a token can leave a temporary file
+user is told which file to delete, the running server does not send that token
+again, and no new sign-in starts until the file can be replaced. If a token
+cannot be saved after the user approved, it is kept in memory until the server
+stops, and the answer says so. A process killed while it saves a token can leave a temporary file
 with the same permissions beside it; a later sign-in removes it. To end it, sign the agent out on the
 [Plugins page](https://sigrix.io/account/plugins); deleting the file alone
 leaves the token valid. The device code, which the token is collected with, is
