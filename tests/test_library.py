@@ -309,7 +309,12 @@ def test_no_call_waits_longer_than_the_bound(site: FakeSite):
 @pytest.mark.parametrize(
     ("error", "status", "sentence"),
     [
-        ("access_denied", "approval_denied", library.APPROVAL_DENIED),
+        (
+            "access_denied",
+            "approval_denied",
+            'The sign-in was not approved, so nothing was added. Sigrix\'s own words: "About access_denied." '
+            "Calling this tool again starts a new sign-in.",
+        ),
         ("expired_token", "approval_expired", library.APPROVAL_EXPIRED),
     ],
 )
@@ -322,6 +327,15 @@ def test_a_denied_or_expired_sign_in_is_said_and_a_new_one_waits_for_the_next_ca
     assert site.paths == [CODE, POLL]
     assert _answer()["status"] == "approval_needed"
     assert site.paths == [CODE, POLL, CODE]
+
+
+@pytest.mark.parametrize("described", [{}, {"error_description": None}, {"error_description": "two\nlines"}])
+def test_a_denial_with_no_usable_description_is_still_said(site: FakeSite, described: dict[str, Any]):
+    site.polls(httpx.Response(400, json={"error": "access_denied", **described}))
+    _answer()
+    assert _answer()["message"] == (
+        "The sign-in was not approved, so nothing was added. Calling this tool again starts a new sign-in."
+    )
 
 
 @pytest.mark.parametrize("error", ["invalid_request", "unsupported_grant_type"])
@@ -428,7 +442,9 @@ def test_a_sign_in_another_client_finished_is_used(site: FakeSite):
 
 
 def _signed_out(**offered: Any) -> httpx.Response:
-    return httpx.Response(401, json={"detail": {"message": "Sign in.", "agent_sign_in": offered}})
+    """The site's own 401, which always carries ``agent_sign_in``."""
+    block = {"version": 1, "client_id": "sigrix-agent", "scope": "library:add_free", **offered}
+    return httpx.Response(401, json={"detail": {"message": "Sign in.", "agent_sign_in": block}})
 
 
 def test_a_401_forgets_the_token_and_starts_nothing_by_itself(site: FakeSite):
@@ -437,6 +453,46 @@ def test_a_401_forgets_the_token_and_starts_nothing_by_itself(site: FakeSite):
     assert _answer() == {"status": "signed_out", "message": library.SIGNED_OUT}
     assert not site.client.sign_in_file.path.exists()
     assert site.paths == [ADD]
+    assert _answer()["status"] == "approval_needed"
+    assert site.paths == [ADD, CODE]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(401, text="<html>agent_sign_in: log in to the proxy</html>"),
+        httpx.Response(401),
+        httpx.Response(401, json={"detail": "agent_sign_in"}),
+        httpx.Response(401, json={"detail": {"message": "Who are you?"}}),
+        httpx.Response(401, json={"agent_sign_in": {"version": 1}}),
+        httpx.Response(401, json=["agent_sign_in"]),
+    ],
+    ids=["html", "empty", "string", "no-block", "outside-detail", "list"],
+)
+def test_a_401_that_is_not_the_sites_own_keeps_the_token(site: FakeSite, answer: httpx.Response):
+    """A proxy that wants a login of its own must not cost the user a new approval."""
+    site.client.sign_in_file.write(TOKEN)
+    site.adds(answer)
+    is_error, text = _call()
+    assert is_error and "Sigrix answered 401" in text
+    assert site.saved == TOKEN
+    assert site.paths == [ADD]
+
+
+@pytest.mark.parametrize("version", [2, 0, "1", None, True, 1.5])
+def test_a_block_of_another_version_still_ends_the_sign_in_but_its_endpoints_are_not_used(site: FakeSite, version: Any):
+    site.client.sign_in_file.write(TOKEN)
+    site.adds(
+        _signed_out(
+            **{
+                "version": version,
+                "device_authorization_endpoint": f"{BASE}/v2/code",
+                "token_endpoint": f"{BASE}/v2/token",
+            }
+        )
+    )
+    assert _answer()["status"] == "signed_out"
+    assert site.saved is None
     assert _answer()["status"] == "approval_needed"
     assert site.paths == [ADD, CODE]
 

@@ -38,6 +38,9 @@ from .client import SigrixApiError, SigrixConfigError, SigrixError, _base_url_fr
 CLIENT_ID = "sigrix-agent"
 SCOPE = "library:add_free"
 GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
+#: The one shape of a 401's `agent_sign_in` this release reads. The site raises
+#: the number when a field is removed or renamed.
+AGENT_SIGN_IN_VERSION = 1
 CODE_ENDPOINT = "/api/device/code"
 TOKEN_ENDPOINT = "/api/device/token"  # noqa: S105 - a route, not a value
 
@@ -62,7 +65,11 @@ APPROVAL_PENDING = (
     "The user has not approved yet, so nothing was added. They open {address}, sign in to Sigrix and type the code "
     "{code} there themselves. Once they have approved, call this tool again{later}."
 )
-APPROVAL_DENIED = "The user declined the sign-in, so nothing was added. Calling this tool again starts a new sign-in."
+#: The site answers the same way when the user says no and when their account
+#: cannot sign an agent in, and tells the two apart only in its own words.
+APPROVAL_DENIED = (
+    "The sign-in was not approved, so nothing was added.{site_says} Calling this tool again starts a new sign-in."
+)
 APPROVAL_EXPIRED = (
     "The code ran out before it was approved, so nothing was added. Calling this tool again starts a new sign-in."
 )
@@ -315,7 +322,9 @@ class SigrixLibraryClient(_PlatformClient):
 
     def _add(self, skill_id: str, token: str) -> dict[str, Any]:
         reply = self._ask(f"/api/library/skill/{skill_id}", secret=token, headers={"Authorization": f"Bearer {token}"})
-        if reply.status == 401:
+        # The site puts `agent_sign_in` into every 401 of its own. One without it came
+        # from something in front of the site, and says nothing about the token.
+        if reply.status == 401 and "agent_sign_in" in reply.detail:
             self._learn_endpoints(reply.detail.get("agent_sign_in"))
             self.sign_in_file.forget(token)
             return {"status": "signed_out", "message": SIGNED_OUT}
@@ -342,6 +351,9 @@ class SigrixLibraryClient(_PlatformClient):
     def _learn_endpoints(self, offered: Any) -> None:
         """Take the sign-in addresses a 401 names, if both are on this site: a device code goes nowhere else."""
         if not isinstance(offered, dict):
+            return
+        version = offered.get("version")
+        if isinstance(version, bool) or version != AGENT_SIGN_IN_VERSION:
             return
         code = self._own(offered.get("device_authorization_endpoint"))
         token = self._own(offered.get("token_endpoint"))
@@ -437,7 +449,9 @@ class SigrixLibraryClient(_PlatformClient):
         # Any other refusal is final: kept, this sign-in would refuse every later call.
         self._pending = None
         if error == "access_denied":
-            return {"status": "approval_denied", "message": APPROVAL_DENIED}
+            said = _shown(reply.fields.get("error_description")).strip()
+            site_says = f' Sigrix\'s own words: "{said}"' if said else ""
+            return {"status": "approval_denied", "message": APPROVAL_DENIED.format(site_says=site_says)}
         if error == "expired_token":
             return {"status": "approval_expired", "message": APPROVAL_EXPIRED}
         raise self._refused(reply, "Calling this tool again starts a new sign-in.")
