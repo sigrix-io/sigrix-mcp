@@ -159,6 +159,7 @@ def test_every_tool_and_prompt_is_registered():
             "export_skill_md",
             "search_skills",
             "get_skill",
+            "add_free_skill",
         ]
     )
     for tool in tools:
@@ -205,7 +206,10 @@ def _seller_api_calls(tmp_path: Path) -> dict[str, dict[str, Any]]:
     }
     # The tables are the sweeps' canary: a tool registered without a row in
     # either fails this line rather than going unswept.
-    assert sorted([*calls, *STORE_CALLS]) == sorted(tool.name for tool in asyncio.run(srv.server.list_tools()))
+    # `add_free_skill` is on neither API; `test_library.py` has its sweeps.
+    assert sorted([*calls, *STORE_CALLS, "add_free_skill"]) == sorted(
+        tool.name for tool in asyncio.run(srv.server.list_tools())
+    )
     return calls
 
 

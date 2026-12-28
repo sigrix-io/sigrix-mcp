@@ -1,6 +1,6 @@
 """The HTTP clients under every tool: base URL, bearer token, version pins, error shape.
 
-Two clients, one per API. :class:`SigrixClient` talks to the seller API with
+Two clients here, one per API; the user's library has its own, in ``library.py``. :class:`SigrixClient` talks to the seller API with
 the seller's token; :class:`SigrixStoreClient` reads the public store API and
 never holds the token. Each checks its own API's version and not the other's.
 
@@ -114,7 +114,7 @@ def _base_url_from_env() -> str:
 
 
 class _PlatformClient:
-    """What both clients share: one base URL, and errors in the platform's own words."""
+    """What every client shares: one base URL, and errors in the platform's own words."""
 
     def __init__(
         self,
@@ -146,15 +146,20 @@ class _PlatformClient:
             body = response.json()
         except ValueError:
             body = response.text
+        raise self._refusal(response.status_code, body)
+
+    @staticmethod
+    def _refusal(status_code: int, body: Any) -> SigrixApiError:
+        """The error for a refused request, out of its parsed JSON or its text."""
         # The platform answers an object with a ``detail``, relayed in full.
         # Anything else came from something in front of it.
         detail = body.get("detail") if isinstance(body, dict) else body
         if isinstance(body, str):
             detail = _bounded(body)
-        message, code = _message_from_detail(detail, response.status_code)
-        raise SigrixApiError(status_code=response.status_code, message=message, code=code, detail=detail)
+        message, code = _message_from_detail(detail, status_code)
+        return SigrixApiError(status_code=status_code, message=message, code=code, detail=detail)
 
-    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def _send(self, method: str, path: str | httpx.URL, **kwargs: Any) -> httpx.Response:
         try:
             return self._http.request(method, path, **kwargs)
         except httpx.LocalProtocolError:

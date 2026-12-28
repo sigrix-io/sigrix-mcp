@@ -17,7 +17,9 @@ Redact your token before attaching anything.
 
 ## What this server holds
 
-One secret: the seller API token in `SIGRIX_SELLER_TOKEN`. It is
+Two secrets, neither ever sent in the other's place.
+
+**The seller API token** in `SIGRIX_SELLER_TOKEN`. It is
 optional: the tools that read the public store work without it. The server
 sends it only in the `Authorization` header of seller API requests to
 `SIGRIX_BASE_URL`, never on a store API request, never logs it, and never
@@ -29,10 +31,30 @@ it reaches no other route on the platform.
 If a token leaks, revoke or regenerate it on the Sigrix account settings page.
 The old token stops working on the next request.
 
+**The sign-in for adding free skills**, once the user has approved one. The
+token is kept in a file in the user's own configuration folder:
+`~/.config/sigrix-mcp`, or `$XDG_CONFIG_HOME/sigrix-mcp`, on Linux and macOS,
+and `%LOCALAPPDATA%\sigrix-mcp` on Windows. Held in memory only, it would be
+lost at every restart, so the user would approve again each time and soon fill
+the five signed-in agents an account may have. The file is created readable by
+its owner only and moved into place whole. That mode means nothing on Windows,
+where the file has the permissions of the user's own local application data
+folder. The limits: the token is not encrypted, so any program running as the
+user can read it, as can an administrator or a backup of that folder; and every
+MCP client that runs this server as that user shares the one sign-in, under the
+name of the client that asked for it. What a stolen token can do is add free
+skills to the user's library, ten a day, with an email to the user for each,
+for at most 90 days. It is sent only to the site it came from, is never logged
+and is never in an answer or an error, and the file is deleted when the site
+refuses the token. To end it, sign the agent out on the
+[Plugins page](https://sigrix.io/account/plugins); deleting the file alone
+leaves the token valid. The device code, which the token is collected with, is
+kept in memory only and never shown; the code the user types is a different one.
+
 ## What is in scope
 
-- **Anything that moves the token somewhere it should not be.** A log line, an
-  exception message, a temporary file, a retry that follows a redirect to
+- **Anything that moves either token somewhere it should not be.** A log line, an
+  exception message, a file others can read, a retry that follows a redirect to
   another host, or a request built against a host other than the configured
   `SIGRIX_BASE_URL`.
 - **The filesystem reach of `import_skill_md` and `export_skill_md`.** These
@@ -72,7 +94,7 @@ The old token stops working on the next request.
 
 | Version | Status |
 |---|---|
-| 0.4.x | Pre-release — supported |
+| 0.5.x | Pre-release — supported |
 
 This package is pre-1.0 and [VERSIONING.md](VERSIONING.md) says what that
 means. There is no back-porting, because there is nothing to back-port to: a

@@ -1,15 +1,17 @@
-"""sigrix-mcp: find skills on Sigrix, and publish listings to it, from an MCP client.
+"""sigrix-mcp: find skills on Sigrix, add free ones to a library, and publish listings, from an MCP client.
 
 A thin client, not a product. Every tool is one request to one route of
-the Sigrix seller API or its public store API; the server carries no model
-calls, no validation of its own and no secret beyond the seller token, which
-only the seller tools need. Nothing it does goes live: a
+the Sigrix seller API or its public store API, except the one that adds a free
+skill to the user's library, which signs in first. The server carries no model
+calls and no validation of its own. It holds two secrets: the seller token,
+which only the seller tools need, and the sign-in the user approved for adding
+free skills. Nothing it does goes live: a
 submission enters the platform's moderation queue, and a moderator decides.
 """
 
 from __future__ import annotations
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 #: The seller API version this release was written against. ``GET
 #: /api/categories`` serves the platform's own ``api_version``; the client
