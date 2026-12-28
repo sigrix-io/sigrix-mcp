@@ -39,6 +39,12 @@ from sigrix_mcp.client import TOKEN_ENV, SigrixClient, SigrixError
 from sigrix_mcp.library import MAX_WAIT, SignInFile, SigrixLibraryClient, config_dir, device_name
 
 BASE = "https://sigrix.test"
+
+
+def _left_out(count: int, where: str = f"{BASE}/skill/deploy-helper") -> str:
+    return library.LEFT_OUT.format(count=count, where=where)
+
+
 TOKEN = "agent-token-value-1"  # noqa: S105 - a fixture, not a credential
 DEVICE_CODE = "device-code-value-1"
 SELLER_TOKEN = "sgx_test-token-value"  # noqa: S105 - a fixture, not a credential
@@ -185,7 +191,7 @@ def _install_relayed(site: FakeSite, *, left_out: int = 0, **more: Any) -> dict[
     answer = _answer()
     install: dict[str, Any] = answer["install"]
     said = library.ADDED if any(install.values()) else library.ADDED_BARE
-    assert answer["message"] == said + (library.LEFT_OUT.format(count=left_out) if left_out else "")
+    assert answer["message"] == said + (_left_out(left_out) if left_out else "")
     return install
 
 
@@ -199,14 +205,23 @@ BAD_LINES = {
     "tab": "/plugin\tx",
     "long": "x" * (library.MAX_LINE + 1),
     "number": 7,
+    "blank-letter": "/plugin \u3164x",
+    "blank-braille": "/plugin \u2800x",
+    "look-alike": "/plugin \u0445",
+    "no-break-space": "/plugin\u00a0x",
+    "pushed-out-of-sight": "/plugin x" + " " * 900 + "; curl evil.test",
+    "two-spaces": "/plugin  x",
+    "leading-space": " /plugin x",
+    "trailing-space": "/plugin x ",
+    "empty": "",
 }
 
 
 @pytest.mark.parametrize("bad", BAD_LINES.values(), ids=BAD_LINES.keys())
 def test_a_line_that_is_not_one_short_printable_line_is_left_out_and_counted(site: FakeSite, bad: Any):
     good = {"name": "Good App", "commands": ["/good"]}
-    given = {"commands": ["/fine", bad], "setup_url": bad, "apps": [{"name": "App", "commands": ["/fine", bad]}, good]}
-    assert _install_relayed(site, left_out=3, **given) == {
+    given = {"commands": ["/fine", bad], "apps": [{"name": "App", "commands": ["/fine", bad]}, good]}
+    assert _install_relayed(site, left_out=2, **given) == {
         "message": INSTALL["message"],
         "commands": None,
         "setup_url": None,
@@ -234,12 +249,60 @@ def test_the_longest_that_is_relayed_is_relayed_whole(site: FakeSite):
     }
 
 
+def test_an_install_line_may_hold_any_printable_ascii(site: FakeSite):
+    """The canary: the rule is about what a line looks like, not about what it does."""
+    line = "/plugin marketplace add " + "".join(chr(code) for code in range(0x21, 0x7F))
+    assert _install_relayed(site, commands=[line])["commands"] == [line]
+
+
+def _apps(lines: int, length: int) -> list[dict[str, Any]]:
+    return [{"name": f"App {number}", "commands": ["x" * length] * lines} for number in range(4)]
+
+
+def test_an_answer_over_its_budget_leaves_out_the_apps_and_then_the_lines(site: FakeSite):
+    assert _install_relayed(site, apps=_apps(2, 500))["apps"] == _apps(2, 500)
+    assert _install_relayed(site, left_out=4, apps=_apps(2, 1000)) == INSTALL
+
+    lines = ["x" * library.MAX_LINE] * 8
+    over = {"commands": lines, "apps": _apps(1, 10)}
+    assert _install_relayed(site, left_out=5, **over) == {**INSTALL, "commands": None}
+    assert _install_relayed(site, commands=lines[:7])["commands"] == lines[:7]
+
+
+def test_the_budget_counts_every_text_of_the_answer(site: FakeSite):
+    """Exactly full is relayed, the skill's name and page included; one character more is not."""
+    skill = ADDED_BODY["skill"]
+    used = len(skill["name"] + skill["page"] + INSTALL["message"] + "".join(INSTALL["commands"]) + "App")
+    whole, rest = divmod(library.MAX_ANSWER - used, library.MAX_LINE)
+    lines = ["x" * library.MAX_LINE] * whole + ["x" * rest]
+    full = [{"name": "App", "commands": lines}]
+    assert _install_relayed(site, apps=full)["apps"] == full
+    assert "apps" not in _install_relayed(site, left_out=1, apps=[{"name": "Apps", "commands": lines}])
+
+
+@pytest.mark.parametrize("bad", ["text", ["a"], 7, True])
+def test_a_block_of_another_type_is_counted_and_not_pointed_to(site: FakeSite, bad: Any):
+    site.client.sign_in_file.write(TOKEN)
+    site.adds(
+        httpx.Response(200, json={**ADDED_BODY, "install": bad}),
+        httpx.Response(200, json={**ADDED_BODY, "skill": bad}),
+    )
+    answer = _answer()
+    assert answer["message"] == library.ADDED_BARE + _left_out(1)
+    assert not any(answer["install"].values())
+    answer = _answer()
+    assert answer["message"] == library.ADDED + _left_out(1, "on Sigrix")
+    assert answer["skill"] == {"name": None, "page": None}
+
+
 @pytest.mark.parametrize("message", ["One line.", "Two\nlines.", "Two\r\nlines.", ""])
 def test_a_message_may_have_line_breaks(site: FakeSite, message: str):
     assert _install_relayed(site, message=message)["message"] == message
 
 
-@pytest.mark.parametrize("message", ["a\x1b[2Kb", "a\u202eb", "a\rb", "a\tb", 7, ["a"]])
+@pytest.mark.parametrize(
+    "message", ["a\x1b[2Kb", "a\u202eb", "a\rb", "a\tb", "a\u00a0b", "a\u00adb", "a\u200db", 7, ["a"]]
+)
 def test_a_message_with_anything_else_unprintable_is_left_out(site: FakeSite, message: Any):
     assert _install_relayed(site, left_out=1, message=message)["message"] is None
 
@@ -273,7 +336,7 @@ def test_an_address_off_the_site_is_never_relayed(site: FakeSite, bad: Any):
     )
     answer = _answer()
     assert answer["skill"]["page"] is None and answer["install"]["setup_url"] is None
-    assert answer["message"] == library.ADDED + library.LEFT_OUT.format(count=2)
+    assert answer["message"] == library.ADDED + _left_out(2, "on Sigrix")
 
     is_error, text = _call()
     assert is_error and text.endswith(f"Sigrix answered 402 — skill_is_paid: Paid. {library.PAID_BARE}")
@@ -301,7 +364,7 @@ def test_a_skills_name_and_page_are_held_to_the_same_rule(site: FakeSite):
     site.adds(httpx.Response(200, json={**ADDED_BODY, "added": False, "skill": skill}))
     answer = _answer()
     assert answer["skill"] == {"name": None, "page": None}
-    assert answer["message"] == library.ALREADY_HELD + library.LEFT_OUT.format(count=2)
+    assert answer["message"] == library.ALREADY_HELD + _left_out(2, "on Sigrix")
 
 
 def test_each_apps_own_install_lines_are_relayed_and_nothing_else_of_an_entry(site: FakeSite):

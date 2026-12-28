@@ -75,6 +75,13 @@ MAX_LINES = 20
 MAX_NAME = 200
 MAX_LINE = 1000
 MAX_MESSAGE = 4000
+#: All of these together. Over it the apps go first, and then the lines: what is left always fits.
+MAX_ANSWER = 8000
+
+#: An install line: printable ASCII, with single spaces between its words. A
+#: look-alike letter, a blank that is a letter, or a command pushed out of sight
+#: by spaces is not one. Every line the site builds is.
+_INSTALL_LINE = re.compile(r"[!-~]+(?: [!-~]+)*")
 
 PACKAGE_NAME = "sigrix-mcp"
 MAX_DEVICE_NAME = 60
@@ -131,7 +138,7 @@ ALREADY_HELD_BARE = "The skill was already in the user's Sigrix library, so noth
 NO_INSTALL = " The answer had no text on installing it."
 LEFT_OUT = (
     " Parts of the site's answer left out here, because they were not short plain text or an address on Sigrix: "
-    "{count}. The skill's page has the install steps."
+    "{count}. The skill's page {where} has the install steps."
 )
 PAID = "An agent cannot buy a skill. The user can buy it on its page: {page}"
 PAID_BARE = "This skill is paid, and an agent cannot buy it. The user can buy it on its page on Sigrix."
@@ -350,9 +357,9 @@ class _Relayed:
     """What the answer to an add shows of the site's, and a count of what it does not.
 
     The user may paste an install line, so each has to be what it looks like:
-    one printable line, with no escape sequence and no character that turns the
-    text around. What is not, or is too long, is left out whole: half a command
-    is another command.
+    one line of plain ASCII (`_INSTALL_LINE`). What is not, or is too long, is
+    left out whole: half a command is another command. The message is held to
+    printable text, strictly: a no-break space leaves it out too.
     """
 
     def __init__(self, own: Callable[[Any], httpx.URL | None]) -> None:
@@ -394,9 +401,19 @@ class _Relayed:
         self.left_out += len(given) - len(good)
         return good
 
-    def install(self, given: Any) -> dict[str, Any]:
+    def block(self, value: Any) -> dict[str, Any]:
+        """A part of the answer that holds fields. One of another type is left out, and counted as one."""
+        return self._unless_bad(value, isinstance(value, dict)) or {}
+
+    def within_budget(self, install: dict[str, Any], used: int) -> None:
+        """Take the apps, and then the lines, out of ``install`` while the answer is over `MAX_ANSWER`."""
+        if "apps" in install and used + _characters(install) > MAX_ANSWER:
+            self.left_out += len(install.pop("apps"))
+        if install["commands"] and used + _characters(install) > MAX_ANSWER:
+            install["commands"] = self._unless_bad(install["commands"], False)
+
+    def install(self, given: dict[str, Any]) -> dict[str, Any]:
         """The fields this release knows. ``apps`` is there only when the site sends a list."""
-        given = given if isinstance(given, dict) else {}
         install = {
             "message": self.message(given.get("message")),
             "commands": self.lines(given.get("commands")),
@@ -415,7 +432,20 @@ def _is_line(value: Any, limit: int) -> bool:
 
 
 def _are_lines(value: Any) -> bool:
-    return isinstance(value, list) and len(value) <= MAX_LINES and all(_is_line(line, MAX_LINE) for line in value)
+    return (
+        isinstance(value, list)
+        and len(value) <= MAX_LINES
+        and all(_is_line(line, MAX_LINE) and _INSTALL_LINE.fullmatch(line) for line in value)
+    )
+
+
+def _characters(value: Any) -> int:
+    """How much text there is in ``value``, all of it together."""
+    if isinstance(value, dict):
+        return sum(_characters(part) for part in value.values())
+    if isinstance(value, list):
+        return sum(_characters(part) for part in value)
+    return len(value) if isinstance(value, str) else 0
 
 
 #: What a code for the user to type looks like. It goes into a sentence of this package's own.
@@ -589,17 +619,17 @@ class SigrixLibraryClient(_PlatformClient):
         added = reply.fields.get("added")
         if not isinstance(added, bool):
             raise SigrixError("Sigrix's answer does not say whether the skill was added. Calling again is safe.")
-        skill = reply.fields.get("skill")
-        skill = skill if isinstance(skill, dict) else {}
         relayed = _Relayed(self._own)
+        skill = relayed.block(reply.fields.get("skill"))
         name, page = relayed.name(skill.get("name")), relayed.address(skill.get("page"))
-        install = relayed.install(reply.fields.get("install"))
+        install = relayed.install(relayed.block(reply.fields.get("install")))
+        relayed.within_budget(install, _characters([name, page]))
         if any(install.values()):
             message = ADDED if added else ALREADY_HELD
         else:
             message = (ADDED_BARE if added else ALREADY_HELD_BARE) + ("" if relayed.left_out else NO_INSTALL)
         if relayed.left_out:
-            message += LEFT_OUT.format(count=relayed.left_out)
+            message += LEFT_OUT.format(count=relayed.left_out, where=page or "on Sigrix")
         if not_saved:
             message += f" {not_saved}"
         return {
