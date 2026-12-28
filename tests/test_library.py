@@ -1197,6 +1197,30 @@ def test_an_approval_that_cannot_be_saved_is_used_until_the_server_stops(
     assert _answer()["status"] == "approval_needed", "and it is not used after the site refused it"
 
 
+def test_an_error_without_words_is_named_by_its_kind(site: FakeSite, monkeypatch: pytest.MonkeyPatch):
+    def wordless(*_: Any, **__: Any) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(library, "REPLACE_PAUSE", 0)
+    said = []
+    with monkeypatch.context() as patched:
+        patched.setattr(library.os, "unlink", wordless)
+        said.append(_call()[1])
+    _answer()
+    with monkeypatch.context() as patched:
+        patched.setattr(library.SignInFile, "write", wordless)
+        said.append(_answer()["message"])
+    site.client._unsaved = None
+    site.client.sign_in_file.write(TOKEN)
+    site.adds(_signed_out())
+    monkeypatch.setattr(Path, "unlink", wordless)
+    said.append(_answer()["message"])
+    for text, start in zip(
+        said, ("A sign-in could not be", "The sign-in could not be", "The saved sign-in"), strict=True
+    ):
+        assert start in text and "(PermissionError)" in text, text
+
+
 def test_an_approval_is_used_when_its_folder_stops_being_private(site: FakeSite, monkeypatch: pytest.MonkeyPatch):
     _answer()
 

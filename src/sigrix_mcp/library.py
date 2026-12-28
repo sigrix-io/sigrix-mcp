@@ -202,6 +202,11 @@ REPLACE_TRIES = 5
 REPLACE_PAUSE = 0.1
 
 
+def _reason(error: OSError) -> str:
+    """The system's words for ``error``, or its kind when it was raised without any."""
+    return error.strerror or type(error).__name__
+
+
 class SignInFile:
     """One site's token, in one file only its user can read.
 
@@ -608,7 +613,7 @@ class SigrixLibraryClient(_PlatformClient):
             try:
                 self.sign_in_file.forget(token)
             except OSError as exc:
-                message = SIGNED_OUT_NOT_REMOVED.format(path=self.sign_in_file.path, reason=exc.strerror)
+                message = SIGNED_OUT_NOT_REMOVED.format(path=self.sign_in_file.path, reason=_reason(exc))
                 return {"status": "signed_out", "message": message}
             return {"status": "signed_out", "message": SIGNED_OUT}
         if reply.status == 402:
@@ -691,7 +696,7 @@ class SigrixLibraryClient(_PlatformClient):
             self.sign_in_file.check_writable()
         except OSError as exc:
             path = self.sign_in_file.path
-            raise SigrixError(CANNOT_SAVE.format(path=path, folder=path.parent, reason=exc.strerror)) from exc
+            raise SigrixError(CANNOT_SAVE.format(path=path, folder=path.parent, reason=_reason(exc))) from exc
         reply = self._ask(
             self._endpoints[0],
             data={"client_id": CLIENT_ID, "scope": SCOPE, "device_name": device_name(client_name)},
@@ -799,7 +804,7 @@ class SigrixLibraryClient(_PlatformClient):
         try:
             self.sign_in_file.write(token)
         except (OSError, SigrixError) as exc:
-            reason = exc.strerror if isinstance(exc, OSError) else "its folder is not the user's alone"
+            reason = _reason(exc) if isinstance(exc, OSError) else "its folder is not the user's alone"
             self._unsaved = (token, NOT_SAVED.format(path=self.sign_in_file.path, reason=reason))
         return token
 
