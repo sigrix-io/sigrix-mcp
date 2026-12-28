@@ -67,8 +67,12 @@ FINAL_ERRORS = frozenset(
     {"access_denied", "expired_token", "invalid_client", "invalid_grant", "invalid_request", "unsupported_grant_type"}
 )
 
-#: The most AI apps whose install lines one answer relays.
+#: The most one answer relays: AI apps, lines for one, and characters in a name, a line and the message.
 MAX_APPS = 20
+MAX_LINES = 20
+MAX_NAME = 200
+MAX_LINE = 1000
+MAX_MESSAGE = 4000
 
 PACKAGE_NAME = "sigrix-mcp"
 MAX_DEVICE_NAME = 60
@@ -113,6 +117,10 @@ ADDED = (
 ALREADY_HELD = (
     "The skill was already in the user's Sigrix library, so nothing changed. `install` is the site's own text on "
     "how the user installs it."
+)
+LEFT_OUT = (
+    " Parts of the site's answer left out here, because they were not short plain text: {count}. The skill's page has "
+    "the install steps."
 )
 PAID = "An agent cannot buy a skill. The user can buy it on its page"
 BUSY = "Another call is still working on the sign-in. Nothing was added; call this tool again."
@@ -317,25 +325,70 @@ def _shown(value: Any) -> str:
     return value if isinstance(value, str) and value.isprintable() else ""
 
 
-def _install(given: Any) -> dict[str, Any]:
-    """The site's install block, down to the fields this release knows.
+class _Relayed:
+    """What the answer to an add shows of the site's, and a count of what it does not.
 
-    ``apps`` is there only when the site sends a list: each app's name and its
-    own lines, without any entry that is not that shape.
+    The user may paste an install line, so each has to be what it looks like:
+    one printable line, with no escape sequence and no character that turns the
+    text around. What is not, or is too long, is left out whole: half a command
+    is another command.
     """
-    given = given if isinstance(given, dict) else {}
-    install = {name: given.get(name) for name in ("message", "commands", "setup_url")}
-    if isinstance(given.get("apps"), list):
-        apps = [
+
+    def __init__(self) -> None:
+        self.left_out = 0
+
+    def _unless_bad(self, value: Any, good: bool) -> Any:
+        if value is None or good:
+            return value
+        self.left_out += 1
+        return None
+
+    def line(self, value: Any, limit: int = MAX_LINE) -> Any:
+        return self._unless_bad(value, _is_line(value, limit))
+
+    def lines(self, value: Any) -> Any:
+        return self._unless_bad(value, _are_lines(value))
+
+    def message(self, value: Any) -> Any:
+        """Prose, not to be pasted, so it may have line breaks. Nothing else in it may be unprintable."""
+        good = isinstance(value, str) and len(value) <= MAX_MESSAGE
+        return self._unless_bad(value, good and all(part.isprintable() for part in re.split(r"\r?\n", value)))
+
+    def apps(self, given: list[Any]) -> list[dict[str, Any]]:
+        """Each app's name and its own lines, and nothing else of an entry."""
+        good = [
             {"name": app["name"], "commands": app["commands"]}
-            for app in given["apps"]
+            for app in given
             if isinstance(app, dict)
-            and _shown(app.get("name")).strip()
-            and isinstance(app.get("commands"), list)
-            and all(isinstance(line, str) for line in app["commands"])
-        ]
-        install["apps"] = apps[:MAX_APPS]
-    return install
+            and _is_line(app.get("name"), MAX_NAME)
+            and app["name"].strip()
+            and _are_lines(app.get("commands"))
+        ][:MAX_APPS]
+        self.left_out += len(given) - len(good)
+        return good
+
+    def install(self, given: Any) -> dict[str, Any]:
+        """The fields this release knows. ``apps`` is there only when the site sends a list."""
+        given = given if isinstance(given, dict) else {}
+        install = {
+            "message": self.message(given.get("message")),
+            "commands": self.lines(given.get("commands")),
+            "setup_url": self.line(given.get("setup_url")),
+        }
+        apps = given.get("apps")
+        if isinstance(apps, list):
+            install["apps"] = self.apps(apps)
+        else:
+            self._unless_bad(apps, False)
+        return install
+
+
+def _is_line(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit and value.isprintable()
+
+
+def _are_lines(value: Any) -> bool:
+    return isinstance(value, list) and len(value) <= MAX_LINES and all(_is_line(line, MAX_LINE) for line in value)
 
 
 #: What a code for the user to type looks like. It goes into a sentence of this package's own.
@@ -496,11 +549,16 @@ class SigrixLibraryClient(_PlatformClient):
             raise SigrixError("Sigrix's answer does not say whether the skill was added. Calling again is safe.")
         skill = reply.fields.get("skill")
         skill = skill if isinstance(skill, dict) else {}
+        relayed = _Relayed()
+        shown = {
+            "skill": {"name": relayed.line(skill.get("name"), MAX_NAME), "page": relayed.line(skill.get("page"))},
+            "install": relayed.install(reply.fields.get("install")),
+        }
+        left_out = LEFT_OUT.format(count=relayed.left_out) if relayed.left_out else ""
         return {
             "status": "added" if added else "already_in_library",
-            "message": ADDED if added else ALREADY_HELD,
-            "skill": {name: skill.get(name) for name in ("name", "page")},
-            "install": _install(reply.fields.get("install")),
+            "message": (ADDED if added else ALREADY_HELD) + left_out,
+            **shown,
         }
 
     # -- the sign-in -----------------------------------------------------------
