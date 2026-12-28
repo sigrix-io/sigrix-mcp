@@ -11,6 +11,7 @@ Configuration is two environment variables:
   echoed.
 - ``SIGRIX_BASE_URL`` — the platform to talk to. Optional; defaults to the
   production site. Set it to a staging host to try things out.
+  Adding a free skill needs it to be the site's own public origin.
 
 Errors are the platform's own words. A refused submit answers 422 with the
 gate's ``missing`` labels; the client raises :class:`SigrixApiError` carrying

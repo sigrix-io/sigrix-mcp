@@ -56,6 +56,22 @@ with the same permissions beside it; a later sign-in removes it. To end it, sign
 leaves the token valid. The device code, which the token is collected with, is
 kept in memory only and never shown; the code the user types is a different one.
 
+Known limits of that sign-in, accepted for this release:
+
+- Two clients that finish a sign-in at the same moment can each get a token.
+  The one saved last is used; the other stays valid, and listed on the Plugins
+  page, until it is signed out there or runs out.
+- A call the client cancels runs to its end, so it may still save the sign-in
+  and add the skill.
+- The network timeout is for each step of a request, so an answer that trickles
+  in has no total limit.
+- The sign-in addresses the site names when it refuses a token are used until
+  the server restarts. They are only ever on the configured site.
+- The client's name is shown on the approval page unless it looks like a web
+  address. An address written so that no browser opens it, such as
+  `evil[.]com`, is not caught.
+- None of this has been run on Windows.
+
 ## What is in scope
 
 - **Anything that moves either token somewhere it should not be.** A log line, an

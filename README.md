@@ -99,7 +99,7 @@ That is Cursor's user-level file. Keep the block out of a workspace `.cursor/mcp
 
 That user-level file is the portable location VS Code prefers for new servers, and GitHub Copilot CLI's own; with `COPILOT_HOME` set, it is `$COPILOT_HOME/mcp-config.json`. The block is the one above with two keys added for Copilot: its reference requires `tools` on a local server, and `"type": "stdio"` is the type it recommends for a configuration VS Code also reads. Keep the block out of a workspace `.mcp.json` or `.vscode/mcp.json`: the token is in it, and a workspace file is easily committed. An older VS Code that does not read the file has its own user `mcp.json` (**MCP: Open User Configuration**, now deprecated): put the entry there under `servers` rather than `mcpServers`, and leave out `tools`.
 
-`SIGRIX_BASE_URL` is optional and defaults to `https://sigrix.io`.
+`SIGRIX_BASE_URL` is optional and defaults to `https://sigrix.io`. For adding a free skill it must be the site's own public address: a site reached at any other is refused a sign-in.
 
 ## What it does
 
@@ -129,6 +129,8 @@ The first time, `add_free_skill` answers with an address and a code. You open th
 The agent can then add free skills to your library, and nothing else: it cannot buy. An added skill is in your library, not installed; the answer carries the site's own text on installing it, and this server runs none of it.
 
 The sign-in is kept in a file, `sign-in-https-sigrix.io.json`, in `~/.config/sigrix-mcp` (or `$XDG_CONFIG_HOME/sigrix-mcp`) on Linux and macOS and in `%LOCALAPPDATA%\sigrix-mcp` on Windows. Every MCP client you run this server from shares it, so you approve once per machine, and the site shows the name of the client you approved from. It lasts 90 days. To end it sooner, sign the agent out on your account's [Plugins page](https://sigrix.io/account/plugins): the sign-in stops working at its next use, and the server then deletes the file. Deleting the file alone does not sign the agent out.
+
+Two things can surprise you. If two clients finish a sign-in at the same moment, the Plugins page can list two agents, and only the one saved last is used; sign the other out there. And a call you cancel may still add the skill.
 
 Prompts: `draft_prompt_listing`, `draft_persona_listing`, `draft_skill_listing`, `draft_mcp_server_listing`, `draft_assistant_listing` — the brief a good listing of each type is written to. Give one an idea and it drafts, checks and asks you before submitting.
 
