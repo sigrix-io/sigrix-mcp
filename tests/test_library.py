@@ -172,6 +172,55 @@ def test_a_skill_already_held_is_said_to_be(site: FakeSite):
     assert answer["install"] == INSTALL
 
 
+def _install_relayed(site: FakeSite, **more: Any) -> dict[str, Any]:
+    site.client.sign_in_file.write(TOKEN)
+    site.adds(httpx.Response(200, json={**ADDED_BODY, "install": {**INSTALL, **more}}))
+    install: dict[str, Any] = _answer()["install"]
+    return install
+
+
+def test_each_apps_own_install_lines_are_relayed_and_nothing_else_of_an_entry(site: FakeSite):
+    apps = [
+        {"name": "One App", "commands": ["/one a", "/one b"], "later": "a field added after this release"},
+        {"name": "Another App", "commands": []},
+    ]
+    assert _install_relayed(site, apps=apps) == {
+        **INSTALL,
+        "apps": [{"name": "One App", "commands": ["/one a", "/one b"]}, {"name": "Another App", "commands": []}],
+    }
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "One App",
+        None,
+        {},
+        {"name": "One App"},
+        {"commands": ["/one"]},
+        {"name": "", "commands": ["/one"]},
+        {"name": " ", "commands": ["/one"]},
+        {"name": "two\nlines", "commands": ["/one"]},
+        {"name": 7, "commands": ["/one"]},
+        {"name": "One App", "commands": "/one"},
+        {"name": "One App", "commands": ["/one", 7]},
+    ],
+)
+def test_an_app_entry_of_another_shape_is_dropped_and_the_rest_kept(site: FakeSite, entry: Any):
+    good = {"name": "Good App", "commands": ["/good"]}
+    assert _install_relayed(site, apps=[entry, good])["apps"] == [good]
+
+
+def test_the_list_of_apps_is_cut_at_its_cap(site: FakeSite):
+    apps = [{"name": f"App {number}", "commands": []} for number in range(library.MAX_APPS + 5)]
+    assert _install_relayed(site, apps=apps)["apps"] == apps[: library.MAX_APPS]
+
+
+@pytest.mark.parametrize("more", [{}, {"apps": None}, {"apps": {"name": "x", "commands": []}}, {"apps": "x"}])
+def test_with_no_list_of_apps_the_answer_has_no_apps(site: FakeSite, more: dict[str, Any]):
+    assert _install_relayed(site, **more) == INSTALL
+
+
 @pytest.mark.parametrize("body", [{"later": 1}, [], "ok", {"added": "yes"}])
 def test_an_answer_that_does_not_say_whether_it_added_is_not_called_added(site: FakeSite, body: Any):
     site.client.sign_in_file.write(TOKEN)

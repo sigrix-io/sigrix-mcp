@@ -53,6 +53,9 @@ MAX_WAIT = 10.0
 DEFAULT_INTERVAL = 5.0
 SLOW_DOWN_STEP = 5.0
 
+#: The most AI apps whose install lines one answer relays.
+MAX_APPS = 20
+
 PACKAGE_NAME = "sigrix-mcp"
 MAX_DEVICE_NAME = 60
 
@@ -223,6 +226,27 @@ def _shown(value: Any) -> str:
     return value if isinstance(value, str) and value.isprintable() else ""
 
 
+def _install(given: Any) -> dict[str, Any]:
+    """The site's install block, down to the fields this release knows.
+
+    ``apps`` is there only when the site sends a list: each app's name and its
+    own lines, without any entry that is not that shape.
+    """
+    given = given if isinstance(given, dict) else {}
+    install = {name: given.get(name) for name in ("message", "commands", "setup_url")}
+    if isinstance(given.get("apps"), list):
+        apps = [
+            {"name": app["name"], "commands": app["commands"]}
+            for app in given["apps"]
+            if isinstance(app, dict)
+            and _shown(app.get("name")).strip()
+            and isinstance(app.get("commands"), list)
+            and all(isinstance(line, str) for line in app["commands"])
+        ]
+        install["apps"] = apps[:MAX_APPS]
+    return install
+
+
 @dataclass
 class _Reply:
     status: int
@@ -336,14 +360,13 @@ class SigrixLibraryClient(_PlatformClient):
         added = reply.fields.get("added")
         if not isinstance(added, bool):
             raise SigrixError("Sigrix's answer does not say whether the skill was added. Calling again is safe.")
-        skill, install = reply.fields.get("skill"), reply.fields.get("install")
+        skill = reply.fields.get("skill")
         skill = skill if isinstance(skill, dict) else {}
-        install = install if isinstance(install, dict) else {}
         return {
             "status": "added" if added else "already_in_library",
             "message": ADDED if added else ALREADY_HELD,
             "skill": {name: skill.get(name) for name in ("name", "page")},
-            "install": {name: install.get(name) for name in ("message", "commands", "setup_url")},
+            "install": _install(reply.fields.get("install")),
         }
 
     # -- the sign-in -----------------------------------------------------------
