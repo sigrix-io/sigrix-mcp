@@ -12,11 +12,11 @@
 [![CI](https://github.com/sigrix-io/sigrix-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sigrix-io/sigrix-mcp/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/github/license/sigrix-io/sigrix-mcp)](https://github.com/sigrix-io/sigrix-mcp/blob/main/LICENSE)
 
-Find skills on [Sigrix](https://sigrix.io), and publish prompt, persona, skill, MCP server and assistant listings to it, from the AI client you already write in — Claude Code, Claude Desktop, Cursor, VS Code, or any MCP client.
+Find skills on [Sigrix](https://sigrix.io), add free ones to your library, and publish prompt, persona, skill, MCP server and assistant listings, from the AI client you already write in — Claude Code, Claude Desktop, Cursor, VS Code, or any MCP client.
 
-Finding a skill needs no account and no token. Publishing needs a seller API token.
+Finding a skill needs no account and no token. Adding a free one needs your approval, once, on the site. Publishing needs a seller API token.
 
-A thin server over Sigrix's public store API and its seller API. It carries no model calls, no validation of its own and no secret beyond your token. Every submission goes through Sigrix's moderation queue; nothing goes live from here.
+A thin server over Sigrix's public store API and its seller API. It carries no model calls, no validation of its own, and no secret beyond your seller token and the sign-in you approve for adding free skills. Every submission goes through Sigrix's moderation queue; nothing goes live from here.
 
 ## Install
 
@@ -28,7 +28,7 @@ Run by hand in a terminal, it prints one line to stderr saying it is an MCP serv
 
 ## Get a token
 
-Only publishing needs one; to find skills, skip to the next section.
+Only publishing needs one; to find skills or add a free one, skip to the next section.
 
 Sign in to Sigrix, open [**Account → Settings**](https://sigrix.io/account/settings#seller-api-token), and create a **Seller API token**. It is shown once. The token can create, edit and submit *your own* drafts for review, and nothing else on your account: it cannot approve or publish, and it opens no other page or API. Revoke or regenerate it from the same card at any time; the old token stops working on the next request.
 
@@ -36,7 +36,7 @@ Give it to the server as `SIGRIX_SELLER_TOKEN`.
 
 ## Configure your client
 
-**With no token**, to find skills, the Claude Code line is:
+**With no token**, to find skills and add free ones, the Claude Code line is:
 
 ```sh
 claude mcp add sigrix -- uvx sigrix-mcp
@@ -99,7 +99,7 @@ That is Cursor's user-level file. Keep the block out of a workspace `.cursor/mcp
 
 That user-level file is the portable location VS Code prefers for new servers, and GitHub Copilot CLI's own; with `COPILOT_HOME` set, it is `$COPILOT_HOME/mcp-config.json`. The block is the one above with two keys added for Copilot: its reference requires `tools` on a local server, and `"type": "stdio"` is the type it recommends for a configuration VS Code also reads. Keep the block out of a workspace `.mcp.json` or `.vscode/mcp.json`: the token is in it, and a workspace file is easily committed. An older VS Code that does not read the file has its own user `mcp.json` (**MCP: Open User Configuration**, now deprecated): put the entry there under `servers` rather than `mcpServers`, and leave out `tools`.
 
-`SIGRIX_BASE_URL` is optional and defaults to `https://sigrix.io`.
+`SIGRIX_BASE_URL` is optional and defaults to `https://sigrix.io`. For adding a free skill it must be the site's own public address: a site reached at any other is refused a sign-in.
 
 ## What it does
 
@@ -109,6 +109,7 @@ Tools:
 | --- | --- |
 | `search_skills` | The store's skills, by keyword, category and price, a page at a time. Every keyword must match, so one or two find more than a sentence. No token. |
 | `get_skill` | One skill's store entry. No token. |
+| `add_free_skill` | A free skill into your Sigrix library, once you have approved it. No seller token. |
 | `list_categories` | The category slugs Sigrix accepts, with a sentence each. No token. |
 | `list_my_listings` | Your listings, any status, newest first. |
 | `get_listing` | One listing, as the web editor loads it. |
@@ -121,6 +122,16 @@ Tools:
 
 A skill's entry is what the store lists about it (summary, category, price, seller, the tools it asks for), not its text. Its `url` is the skill's page, and each answer carries the store's own sentence on how a skill is got. Names, summaries and the rest of a listing's text are its seller's words.
 
+### Adding a free skill
+
+The first time, `add_free_skill` answers with an address and a code. You open the address yourself, sign in to Sigrix, type the code and read what the agent may do before you approve. Ask your agent to add the skill again and it is in your library, and the next ones need no new approval.
+
+The agent can then add free skills to your library, and nothing else: it cannot buy. An added skill is in your library, not installed; the answer carries the site's own text on installing it, and this server runs none of it.
+
+The sign-in is kept in a file, `sign-in-https-sigrix.io.json`, in `~/.config/sigrix-mcp` (or `$XDG_CONFIG_HOME/sigrix-mcp`) on Linux and macOS and in `%LOCALAPPDATA%\sigrix-mcp` on Windows. Every MCP client you run this server from shares it, so you approve once per machine, and the site shows the name of the client you approved from. It lasts 90 days. To end it sooner, sign the agent out on your account's [Plugins page](https://sigrix.io/account/plugins): the sign-in stops working at its next use, and the server then deletes the file. Deleting the file alone does not sign the agent out.
+
+Two things can surprise you. If two clients finish a sign-in at the same moment, the Plugins page can list two agents, and only the one saved last is used; sign the other out there. And a call you cancel may still add the skill.
+
 Prompts: `draft_prompt_listing`, `draft_persona_listing`, `draft_skill_listing`, `draft_mcp_server_listing`, `draft_assistant_listing` — the brief a good listing of each type is written to. Give one an idea and it drafts, checks and asks you before submitting.
 
 Every tool that takes an `item_type` takes one of `prompt`, `persona`, `skill`, `mcp_server` and `assistant`: the types Sigrix lets every seller list. Crews, agents and workforces are built in Sigrix's own editors, which record the test run each needs before review.
@@ -129,7 +140,7 @@ The server pins the version of each API it was written against, and the tools on
 
 ## What it does not do
 
-It does not publish anything. A submitted listing is `pending_review` until a moderator approves it, and you can keep editing it in the web wizard at the `edit_url` every tool returns. It does not read your purchases, and of anyone else's listings it reads only what the public store shows of a skill. It adds no skill to an account. It never sends your token anywhere but the `Authorization` header of seller API requests to the base URL you configured; requests to the store carry no token.
+It does not publish anything. A submitted listing is `pending_review` until a moderator approves it, and you can keep editing it in the web wizard at the `edit_url` every tool returns. It does not read your purchases, and of anyone else's listings it reads only what the public store shows of a skill. It buys nothing: `add_free_skill` adds free skills only, and installs none. It never sends your seller token anywhere but the `Authorization` header of seller API requests to the base URL you configured; requests to the store carry no token, and adding a skill uses the sign-in you approved, never the seller token.
 
 It uploads no file but a SKILL.md. A paid MCP server is one Sigrix delivers, so its package goes up from the listing's web form (or your CI), and each document an assistant asks its buyer for needs a sample, uploaded in its web wizard; `check_draft` says when either is what is left.
 
@@ -145,7 +156,7 @@ uv then never compiles `cryptography` and picks a release with a wheel for your 
 
 ## Where it fits
 
-sigrix-mcp is one of the open-source projects [Sigrix](https://sigrix.io) publishes. It is an agent's way to find a skill, and a seller's way in: a draft goes from your editor through the seller API into the review queue. Every project Sigrix publishes, and a map of how they connect: [sigrix.io/open-source](https://sigrix.io/open-source).
+sigrix-mcp is one of the open-source projects [Sigrix](https://sigrix.io) publishes. It is an agent's way to find a skill and add a free one, and a seller's way in: a draft goes from your editor through the seller API into the review queue. Every project Sigrix publishes, and a map of how they connect: [sigrix.io/open-source](https://sigrix.io/open-source).
 
 ## Development
 

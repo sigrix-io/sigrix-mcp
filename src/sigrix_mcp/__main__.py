@@ -3,8 +3,8 @@
 The MCP client spawns this process and talks JSON-RPC over its stdin and
 stdout, so nothing may print to stdout.
 
-No seller token is needed to start: the tools that read the public store work
-without one. A server started without it says so in one line on stderr, for the
+No seller token is needed to start: the tools that find a skill or add a
+free one work without one. A server started without it says so in one line on stderr, for the
 seller who meant to set it, and every seller tool says the same when called.
 
 A person who starts it in a terminal gets one line on stderr saying what it
@@ -17,6 +17,7 @@ from __future__ import annotations
 import sys
 
 from .client import SigrixClient, SigrixStoreClient
+from .library import SigrixLibraryClient
 from .server import configure, server
 
 #: Shown only when stdin is a terminal. A client never sees it: it launches the
@@ -30,12 +31,12 @@ STARTUP_HINT = (
 #: Shown, with the reason after it, whenever there is no usable token, to a terminal and a client alike: a client
 #: that keeps its servers' stderr is where a seller who mistyped the variable
 #: looks.
-PUBLIC_ONLY_NOTICE = "sigrix-mcp: serving without a seller token, so only the public tools work."
+PUBLIC_ONLY_NOTICE = "sigrix-mcp: serving without a seller token, so the tools that publish do not work."
 
 
 def main() -> None:
     seller = SigrixClient.from_env()
-    configure(seller, SigrixStoreClient.from_env())
+    configure(seller, SigrixStoreClient.from_env(), SigrixLibraryClient.from_env())
     if seller.token_problem:
         print(f"{PUBLIC_ONLY_NOTICE} {seller.token_problem}", file=sys.stderr, flush=True)
     # Before serving, which blocks. Then serve anyway: JSON-RPC typed in by hand

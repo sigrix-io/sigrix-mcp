@@ -1,6 +1,6 @@
 """The HTTP clients under every tool: base URL, bearer token, version pins, error shape.
 
-Two clients, one per API. :class:`SigrixClient` talks to the seller API with
+Two clients here, one per API; the user's library has its own, in ``library.py``. :class:`SigrixClient` talks to the seller API with
 the seller's token; :class:`SigrixStoreClient` reads the public store API and
 never holds the token. Each checks its own API's version and not the other's.
 
@@ -11,6 +11,7 @@ Configuration is two environment variables:
   echoed.
 - ``SIGRIX_BASE_URL`` — the platform to talk to. Optional; defaults to the
   production site. Set it to a staging host to try things out.
+  Adding a free skill needs it to be the site's own public origin.
 
 Errors are the platform's own words. A refused submit answers 422 with the
 gate's ``missing`` labels; the client raises :class:`SigrixApiError` carrying
@@ -21,6 +22,7 @@ that could drift from the rule.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -48,6 +50,19 @@ TOKEN_MALFORMED = (
 #: How much of an error body that is not the platform's JSON is relayed. A
 #: proxy's HTML page says what it has to in its first lines.
 MAX_RELAYED_TEXT = 500
+
+
+#: What the model reads when the HTTP library fails. Never the library's own
+#: text: it quotes a header it cannot send, and an answer it cannot read, which
+#: may quote the request's ``Authorization`` back.
+NOT_SENT = "The request could not be sent: the HTTP library refused to build it."
+TIMED_OUT = "Sigrix did not answer in time."
+NOT_REACHED = "The connection to Sigrix failed."
+NOT_READABLE = "The answer to the request could not be read: it was not valid HTTP."
+
+# For the same reason: httpx logs an answer's status line at INFO, and httpcore its headers at DEBUG.
+for _library_log in ("httpx", "httpcore"):
+    logging.getLogger(_library_log).setLevel(logging.WARNING)
 
 
 class SigrixError(RuntimeError):
@@ -114,7 +129,7 @@ def _base_url_from_env() -> str:
 
 
 class _PlatformClient:
-    """What both clients share: one base URL, and errors in the platform's own words."""
+    """What every client shares: one base URL, and errors in the platform's own words."""
 
     def __init__(
         self,
@@ -146,20 +161,30 @@ class _PlatformClient:
             body = response.json()
         except ValueError:
             body = response.text
+        raise self._refusal(response.status_code, body)
+
+    @staticmethod
+    def _refusal(status_code: int, body: Any) -> SigrixApiError:
+        """The error for a refused request, out of its parsed JSON or its text."""
         # The platform answers an object with a ``detail``, relayed in full.
         # Anything else came from something in front of it.
         detail = body.get("detail") if isinstance(body, dict) else body
         if isinstance(body, str):
             detail = _bounded(body)
-        message, code = _message_from_detail(detail, response.status_code)
-        raise SigrixApiError(status_code=response.status_code, message=message, code=code, detail=detail)
+        message, code = _message_from_detail(detail, status_code)
+        return SigrixApiError(status_code=status_code, message=message, code=code, detail=detail)
 
-    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def _send(self, method: str, path: str | httpx.URL, **kwargs: Any) -> httpx.Response:
         try:
             return self._http.request(method, path, **kwargs)
-        except httpx.LocalProtocolError:
-            # Its text quotes the header it refused, and one header is the token.
-            raise SigrixError("The request could not be sent: the HTTP library refused to build it.") from None
+        except (httpx.LocalProtocolError, httpx.UnsupportedProtocol, httpx.InvalidURL):
+            raise SigrixError(NOT_SENT) from None
+        except httpx.TimeoutException:
+            raise SigrixError(TIMED_OUT) from None
+        except (httpx.NetworkError, httpx.ProxyError, OSError):
+            raise SigrixError(NOT_REACHED) from None
+        except (httpx.HTTPError, httpx.StreamError, ValueError):
+            raise SigrixError(NOT_READABLE) from None
 
     def _request_json(
         self, method: str, path: str, *, json: Any = None, params: dict[str, Any] | None = None

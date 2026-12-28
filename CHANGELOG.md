@@ -6,6 +6,41 @@ described in `VERSIONING.md`.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-28
+
+A MINOR release under `VERSIONING.md`: one new tool. No existing tool changes
+its name, arguments, description or requests.
+
+### Added
+
+- **`add_free_skill`**, which adds a free skill to the user's Sigrix library.
+  The user approves once, on the site, by typing a code the tool answers with;
+  a later call adds the skill. While an approval is pending, a call checks for
+  it once and waits at most ten seconds before it does; the request itself comes
+  on top, under the package's usual timeout. It adds free skills only, cannot buy,
+  and installs nothing: the site's own text on installing is relayed as it is.
+  It needs no seller token and never sends one.
+
+### Changed
+
+- The server's instructions, the package's description and the line printed at a
+  start without a seller token say that adding a free skill works too.
+- When the HTTP library fails, a tool answers with this package's own sentence:
+  a timeout, a failed connection, or an answer that is not valid HTTP. The
+  library's line for each request is no longer printed to stderr.
+
+### Security
+
+- A malformed answer, or a status line, that quoted the request's
+  `Authorization` header back put the seller token in front of the model or on
+  stderr, through the HTTP library's error text and log. Neither is relayed or
+  printed now.
+- The server now keeps a second secret: the token of the sign-in the user
+  approved, in a file with owner-only permissions in their own configuration
+  folder.
+  `SECURITY.md` says why it is a file, what that does not protect against, and
+  how to end it.
+
 ## [0.4.0] — 2026-12-21
 
 A MINOR release under `VERSIONING.md`: two new tools, and a server that starts

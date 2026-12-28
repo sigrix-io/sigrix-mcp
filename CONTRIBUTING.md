@@ -25,7 +25,8 @@ us what we got wrong.
 **Do not open a public issue.** Email **security@sigrix.io**, and expect an
 acknowledgement within three working days. [SECURITY.md](SECURITY.md) is the
 full policy. This server holds a seller token and acts on your listings with
-it, so anything that leaks or misuses it belongs in that queue rather than
+it, and a sign-in that adds free skills to a library, so anything that leaks or
+misuses either belongs in that queue rather than
 the tracker.
 
 ## What fits
@@ -40,9 +41,11 @@ the tracker.
 
 - Validation of listing content on this side. `check_draft` is the authority;
   a rule copied here drifts the first time the platform moves it.
-- Model calls, caching, or state beyond the process.
-- Anything that writes something other than the seller's own listings, or reads
-  more than those and what the public store API serves to everyone.
+- Model calls, caching, or state beyond the process. The one exception is the
+  saved sign-in `add_free_skill` needs; SECURITY.md says why it is a file.
+- Anything that writes something other than the seller's own listings and a free
+  skill into the user's library, or reads more than those listings and what the
+  public store API serves to everyone.
 
 ## Before opening an issue
 
