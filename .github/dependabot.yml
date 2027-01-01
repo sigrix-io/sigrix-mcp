@@ -33,6 +33,12 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+    ignore:
+      # Held below 49 on Intel Macs, which have no wheel from 49 on (pyproject.toml). Dependabot
+      # sees a stale upper bound and widens it, which turns the whole group red. Goes when that
+      # marker goes.
+      - dependency-name: "cryptography"
+        versions: [">=49"]
 
   # Every workflow, rather than a list of them: the directory is the repository
   # root, so this covers whatever .github/workflows holds and does not fall out
