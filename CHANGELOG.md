@@ -6,6 +6,10 @@ described in `VERSIONING.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- The package needs `mcp` 2.4.1 and `httpx` 0.29.0 or newer.
+
 ## [0.5.0] — 2026-12-28
 
 A MINOR release under `VERSIONING.md`: one new tool. No existing tool changes
